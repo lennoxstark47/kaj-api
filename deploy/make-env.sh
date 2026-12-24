@@ -1,7 +1,7 @@
 #!/bin/sh
 # Writes the settings, with new random secrets. Prints none of them, and never replaces a file.
 #   ./make-env.sh prod           in the production copy
-#   ./make-env.sh nginx          in the production copy
+#   ./make-env.sh nginx          in the development copy. Production takes over the file later
 #   ./make-env.sh dev            in the development copy
 set -eu
 cd "$(dirname "$0")"
