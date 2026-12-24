@@ -15,6 +15,7 @@ import {
   memberships,
   projectMembers,
   projects,
+  sprints,
   statuses,
   users,
 } from '../db/schema.js';
@@ -24,6 +25,7 @@ import { conflict, invalid } from './errors.js';
 import { describeIssue, findIssue, readKey, type IssueRow } from './issue-views.js';
 import { requirePermission } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
+import { saveToday } from './sprint-days.js';
 
 /*
  * Every change to an issue locks its project first. That keeps numbers, order and nesting right when
@@ -107,6 +109,26 @@ async function findInProject(tx: Tx, project: FoundProject, field: string, key: 
       : [];
   if (!row) throw invalid({ [field]: `${key} is not an issue in ${project.name}` });
   return row;
+}
+
+async function findOpenSprint(tx: Tx, project: FoundProject, id: string) {
+  const [sprint] = await tx
+    .select({ id: sprints.id, name: sprints.name, state: sprints.state })
+    .from(sprints)
+    .where(and(eq(sprints.projectId, project.id), eq(sprints.id, id)));
+  if (!sprint) throw invalid({ sprintId: `Choose a sprint in ${project.name}` });
+  if (sprint.state === 'completed') {
+    throw invalid({ sprintId: `${sprint.name} is completed. Choose an active or planned sprint` });
+  }
+  return sprint;
+}
+
+/** Only a story, task or bug has a sprint of its own. */
+function requireSprintFits(type: IssueType) {
+  if (type === 'epic') throw invalid({ sprintId: "An epic can't be in a sprint. Its issues can" });
+  if (type === 'subtask') {
+    throw invalid({ sprintId: 'A subtask is always in the sprint of the issue it belongs to' });
+  }
 }
 
 /** Two levels below an epic at most: epic, then story, task or bug, then subtask. */
@@ -211,6 +233,10 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
   if (input.assigneeId) await findAssignee(tx, project, input.assigneeId);
   const parent = input.parent ? await findParent(tx, project, input.parent) : null;
   requireNesting(input.type, parent);
+  if (input.sprintId) {
+    requireSprintFits(input.type);
+    await findOpenSprint(tx, project, input.sprintId);
+  }
 
   const [counter] = await tx
     .update(projects)
@@ -239,6 +265,7 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
       assigneeId: input.assigneeId ?? null,
       reporterId: ctx.userId,
       parentId: parent?.id ?? null,
+      sprintId: input.sprintId ?? null,
       rank: generateKeyBetween(last?.rank ?? null, null),
       completedAt: status.category === 'done' ? new Date() : null,
     })
@@ -250,6 +277,7 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
     action: 'issue.created',
     newValue: { type: input.type, title: input.title },
   });
+  if (input.sprintId) await saveToday(tx, project.id);
   return issue!.id;
 }
 
@@ -316,6 +344,7 @@ export async function updateIn(
   if (input.statusId !== undefined && input.statusId !== issue.statusId) {
     changes.push(await changeStatus(tx, project, before, input.statusId, set));
   }
+  changes.push(...(await changeSprint(tx, project, before, type, input.sprintId, set)));
   if (input.assigneeId !== undefined && input.assigneeId !== issue.assigneeId) {
     const assignee = input.assigneeId && (await findAssignee(tx, project, input.assigneeId));
     set.assigneeId = input.assigneeId;
@@ -349,6 +378,39 @@ async function changeStatus(
   return { field: 'status', oldValue: before.status, newValue: status };
 }
 
+/**
+ * Moves between sprints and the backlog. Also keeps the sprint right when something else changed: an
+ * open issue is never left in a completed sprint, where no list of open work would show it.
+ */
+async function changeSprint(
+  tx: Tx,
+  project: FoundProject,
+  before: Before,
+  type: IssueType,
+  sprintId: string | null | undefined,
+  set: Partial<typeof issues.$inferInsert>,
+): Promise<Change[]> {
+  let next = before.sprint;
+  if (sprintId !== undefined && sprintId !== (before.sprint?.id ?? null)) {
+    if (sprintId || type === 'subtask') requireSprintFits(type);
+    next = sprintId ? await findOpenSprint(tx, project, sprintId) : null;
+  }
+  const done = 'completedAt' in set ? set.completedAt !== null : before.status.category === 'done';
+  if (type === 'epic' || (next?.state === 'completed' && !done)) next = null;
+  // A subtask follows its parent, so nothing is kept on the subtask itself.
+  if (type === 'subtask') {
+    if (before.type !== 'subtask') set.sprintId = null;
+    return [];
+  }
+  if (before.type === type && next?.id === before.sprint?.id) return [];
+  set.sprintId = next?.id ?? null;
+  if (next?.id === before.sprint?.id) return [];
+  const show = (sprint: Before['sprint']) => sprint && { id: sprint.id, name: sprint.name };
+  return [{ field: 'sprint', oldValue: show(before.sprint), newValue: show(next) }];
+}
+
+const countsInSprint = ['status', 'points', 'type', 'sprint'];
+
 async function save(
   tx: Tx,
   ctx: Ctx,
@@ -367,6 +429,9 @@ async function save(
       action: 'issue.updated',
       ...change,
     });
+  }
+  if (changes.some((change) => countsInSprint.includes(change.field))) {
+    await saveToday(tx, issue.projectId);
   }
 }
 
@@ -401,7 +466,7 @@ async function rankBeside(
 }
 
 /**
- * Changes status and order in one step. Order alone doesn't raise the version: it isn't something a
+ * Changes status, sprint and order in one step. Order alone doesn't raise the version: it isn't something a
  * person edits in the issue, so it shouldn't interrupt someone who is.
  */
 export async function moveIssue(ctx: Ctx, key: string, input: z.infer<typeof moveIssueBody>) {
@@ -410,11 +475,15 @@ export async function moveIssue(ctx: Ctx, key: string, input: z.infer<typeof mov
     const { project, issue } = found;
     await requireCurrent(tx, ctx, found, input.version);
     const rank = await rankBeside(tx, project, issue, input);
-    if (input.statusId !== issue.statusId) {
-      const before = await describeIssue(tx, ctx, project, issue.id);
-      const set: Partial<typeof issues.$inferInsert> = { rank };
-      const change = await changeStatus(tx, project, before, input.statusId, set);
-      await save(tx, ctx, issue, set, [change]);
+    const before = await describeIssue(tx, ctx, project, issue.id);
+    const set: Partial<typeof issues.$inferInsert> = { rank };
+    const changes: Change[] = [];
+    if (input.statusId !== undefined && input.statusId !== issue.statusId) {
+      changes.push(await changeStatus(tx, project, before, input.statusId, set));
+    }
+    changes.push(...(await changeSprint(tx, project, before, issue.type, input.sprintId, set)));
+    if (changes.length > 0) {
+      await save(tx, ctx, issue, set, changes);
     } else if (rank !== issue.rank) {
       await tx.update(issues).set({ rank }).where(eq(issues.id, issue.id));
       await record(tx, ctx, {
@@ -452,6 +521,7 @@ async function setArchived(
       action: archivedAt ? 'issue.archived' : 'issue.restored',
     });
   }
+  await saveToday(tx, rows[0]!.projectId);
 }
 
 /** Subtasks go with their parent, because nothing would show them without it. */
@@ -500,6 +570,13 @@ export async function restoreIn(tx: Tx, ctx: Ctx, key: string) {
         ),
       );
     await setArchived(tx, ctx, [issue, ...subtasks], null);
+    // Its sprint may have been completed while it was archived.
+    const before = await describeIssue(tx, ctx, project, issue.id);
+    const set: Partial<typeof issues.$inferInsert> = {};
+    const changes = await changeSprint(tx, project, before, issue.type, undefined, set);
+    if (changes.length > 0) {
+      await save(tx, ctx, { ...issue, version: before.version }, set, changes);
+    }
   }
   return describeIssue(tx, ctx, project, issue.id);
 }

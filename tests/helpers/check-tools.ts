@@ -36,6 +36,7 @@ export function checkTools(part: number) {
 
     it.each(roles)('as %s', async (role) => {
       const input = toolCase.input(await own());
+      await toolCase.arrange?.(world);
       const before = await data(world);
       const answer = await claude[role].use(name, input);
       const expected = toolCase.expect[role];
@@ -63,6 +64,7 @@ export function checkTools(part: number) {
       // Everything here is called MED-1 there too, so look for a key that only exists here.
       let key = await own();
       while (Number(key.split('-')[1]) < 5) key = await own();
+      await toolCase.arrange?.(world);
       const before = await data(world);
       const answer = await (await claudeOf(other.admin, other)).use(name, toolCase.input(key));
       const text = JSON.stringify(answer.data ?? answer.error);
@@ -77,6 +79,7 @@ export function checkTools(part: number) {
     it('with a read-only token', async () => {
       const reader = await claudeOf(world.manager, world, false);
       const input = toolCase.input(await own());
+      await toolCase.arrange?.(world);
       const before = await data(world);
       const answer = await reader.use(name, input);
       if (!changes(name)) {

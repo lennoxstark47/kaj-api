@@ -43,6 +43,13 @@
       "when": 1798121764627,
       "tag": "0005_search",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798124436603,
+      "tag": "0006_sprints",
+      "breakpoints": true
     }
   ]
 }

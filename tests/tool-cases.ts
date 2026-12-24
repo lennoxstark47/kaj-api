@@ -1,4 +1,6 @@
 import type { claudeOf } from './helpers/claude.js';
+import { asOwner, type World } from './helpers/world.js';
+import { newSprint } from './route-cases.js';
 
 export type Claude = Awaited<ReturnType<typeof claudeOf>>;
 type Role = 'admin' | 'member' | 'viewer' | 'developer' | 'manager';
@@ -10,6 +12,8 @@ type Role = 'admin' | 'member' | 'viewer' | 'developer' | 'manager';
 export type ToolCase = {
   /** Input for project MED, which exists in every test workspace. "own" is an issue made for this. */
   input: (own: string) => object;
+  /** Something the input needs, such as an active sprint. */
+  arrange?: (world: World) => Promise<unknown>;
   /** Input the tool must refuse, and what the message must say. */
   bad: [object, RegExp];
   expect: Record<Role, 'ok' | 'hidden' | 'forbidden'>;
@@ -25,7 +29,21 @@ const everyone = {
 const projectMembers = { ...everyone, member: 'hidden' } as const;
 const issueWriters = { ...projectMembers, viewer: 'forbidden' } as const;
 
+const projectManagers = { ...projectMembers, viewer: 'forbidden', developer: 'forbidden' } as const;
+
 let made = 0;
+/** Gives the latest sprint this name, and takes it from any that had it. */
+async function renameNewest(world: World, name: string) {
+  const { body } = await world.manager.get(`${world.base}/projects/MED/sprints`).expect(200);
+  const all = body as { id: string; name: string; state: string }[];
+  await asOwner(`update sprints set name = id::text where project_id = $1 and name = $2`, [
+    world.projectId,
+    name,
+  ]);
+  const newest = all.filter((sprint) => sprint.state === 'planned').at(-1)!;
+  await world.manager.patch(`${world.base}/sprints/${newest.id}`, { name }).expect(200);
+}
+
 export const toolCases: Record<string, ToolCase> = {
   // Nothing can be wrong with an empty input, so this checks that extra input can't pick a workspace.
   get_workspace: { input: () => ({}), bad: [{ workspace: 5 }, /^$/], expect: everyone },
@@ -79,6 +97,29 @@ export const toolCases: Record<string, ToolCase> = {
     input: (own) => ({ key: own, body: 'Done with the first half.' }),
     bad: [{ key: 'MED-1', body: '  ' }, /Write a comment/],
     expect: projectMembers,
+  },
+  create_sprint: {
+    input: () => ({ project: 'MED', name: `Plan ${(made += 1)}` }),
+    bad: [
+      { project: 'MED', name: 'Late', start: '2027-01-10', end: '2027-01-02' },
+      /end date can't be before/,
+    ],
+    expect: projectManagers,
+  },
+  start_sprint: {
+    arrange: async (world) => {
+      await newSprint(world);
+      await renameNewest(world, 'Ready');
+    },
+    input: () => ({ project: 'MED', sprint: 'Ready' }),
+    bad: [{ project: 'MED', sprint: 'Sprint X' }, /"Sprint X" is not a sprint in MED\./],
+    expect: projectManagers,
+  },
+  complete_sprint: {
+    arrange: (world) => newSprint(world, true),
+    input: () => ({ project: 'MED', sprint: 'current', move_unfinished_to: 'backlog' }),
+    bad: [{ project: 'MED', sprint: 'current' }, /move_unfinished_to/],
+    expect: projectManagers,
   },
   archive_issues: {
     input: (own) => ({ keys: [own], archived: true }),

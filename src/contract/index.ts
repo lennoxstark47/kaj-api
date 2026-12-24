@@ -59,6 +59,8 @@ const issueFields = z.object({
   assigneeId: id.nullable(),
   /** An epic for a story, task or bug. A story, task or bug for a subtask. */
   parent: issueKey.nullable(),
+  /** Empty for the backlog. A subtask follows its parent instead. */
+  sprintId: id.nullable(),
   labels: z
     .array(
       z
@@ -89,13 +91,41 @@ export const updateIssueBody = issueFields
   .partial()
   .extend({ version })
   .refine((body) => Object.keys(body).length > 1, 'Send something to change');
-/** Placed just after or just before another issue. With neither, its order stays the same. */
+/** Placed just after or just before another issue. What isn't sent stays the same. */
 export const moveIssueBody = z
-  .object({ version, statusId: id, after: issueKey, before: issueKey })
-  .partial({ after: true, before: true })
+  .object({ version, statusId: id, sprintId: id.nullable(), after: issueKey, before: issueKey })
+  .partial({ statusId: true, sprintId: true, after: true, before: true })
+  .refine((body) => Object.keys(body).length > 1, 'Send something to change')
   .refine((body) => !(body.after && body.before), 'Send after or before, not both');
 export const commentBody = z.object({
   body: longText(20_000).refine((text) => text.trim() !== '', 'Write a comment'),
+});
+const calendarDay = z.iso.date('Enter a date');
+const sprintFields = z.object({
+  name: z
+    .string()
+    .overwrite((text) => text.replace(/\s+/g, ' ').trim())
+    .min(1, 'Enter a name')
+    .max(60, 'Use 60 characters or fewer')
+    .refine(storable, 'Remove the hidden character')
+    // Claude and the filters use these words for something else.
+    .refine(
+      (text) => !['backlog', 'current', 'none'].includes(text.toLowerCase()),
+      'Choose another name. This word has a meaning in Kaj',
+    ),
+  goal: longText(500).nullable(),
+  startsOn: calendarDay.nullable(),
+  endsOn: calendarDay.nullable(),
+});
+export const createSprintBody = sprintFields.partial({ goal: true, startsOn: true, endsOn: true });
+export const updateSprintBody = sprintFields
+  .partial()
+  .refine((body) => Object.keys(body).length > 0, 'Send something to change');
+/** Without a start date the sprint keeps its own, or starts today. */
+export const startSprintBody = z.object({ startsOn: calendarDay, endsOn: calendarDay }).partial();
+/** "backlog", or the id of a planned sprint. Required, so that someone decides. */
+export const completeSprintBody = z.object({
+  moveUnfinishedTo: z.union([z.literal('backlog'), id], 'Choose where unfinished issues go'),
 });
 export const boardQuery = z.object({
   /** Separated by commas. Epics and subtasks are left out unless asked for. */
@@ -112,6 +142,33 @@ export const projectActivityQuery = z.object({
   days: z.coerce.number().int().min(1).max(365).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
   after: id.optional(),
+});
+/** One value, or the same name several times: ?type=bug&type=task */
+const several = <T extends z.ZodType>(item: T) =>
+  z.union([z.array(item).max(50), item.transform((value) => [value] as z.output<T>[])]).optional();
+const filterText = z.string().trim().min(1).max(200);
+/** People see these in the address of the Issues screen, so they are names and keys, not ids. */
+export const issuesQuery = z.object({
+  query: z.string().trim().max(200).optional(),
+  project: z.string().trim().max(10).optional(),
+  status: several(filterText),
+  category: several(statusCategory),
+  /** An id, "me", or "none". */
+  assignee: several(filterText),
+  type: several(issueType),
+  priority: several(priority),
+  /** The key of an epic. */
+  epic: several(filterText),
+  /** A name, "current" or "backlog". */
+  sprint: several(filterText),
+  sort: z
+    .enum(['relevance', 'board', 'updated', 'created', 'priority', 'due'])
+    .default('relevance'),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(100).optional(),
+});
+export const claudeChangesQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 export const issueActivityQuery = z.object({
   show: z.enum(['all', 'comments', 'history']).default('all'),
@@ -214,6 +271,31 @@ export const member = z.object({
 });
 const person = z.object({ id, name: z.string() });
 const status = z.object({ id, name: z.string(), category: statusCategory });
+const sprintState = z.enum(['planned', 'active', 'completed']);
+export const sprint = z.object({
+  id,
+  name: z.string(),
+  goal: z.string().nullable(),
+  state: sprintState,
+  startsOn: z.string().nullable(),
+  endsOn: z.string().nullable(),
+  completedAt: when.nullable(),
+  /** Until the end date, in the workspace's time zone. Negative when late. Active sprints only. */
+  daysLeft: z.number().int().nullable(),
+  /** Stories, tasks and bugs, as in the points. A completed sprint keeps only finished ones. */
+  issues: z.number().int(),
+  /** For a completed sprint, what it held when it ended. */
+  points: z.object({ total: z.number().int(), done: z.number().int() }),
+  /** Every status of the project, in order, also those with nothing in them. */
+  statuses: z.array(status.extend({ issues: z.number().int(), points: z.number().int() })),
+});
+export const completedSprint = z.object({
+  sprint,
+  finished: z.number().int(),
+  moved: z.number().int(),
+  /** Empty for the backlog. */
+  movedTo: z.object({ id, name: z.string() }).nullable(),
+});
 export const projectSummary = z.object({
   id,
   key: z.string(),
@@ -224,6 +306,10 @@ export const projectSummary = z.object({
   /** What you can do in it, as when reading one project. */
   permissions: z.array(z.string()),
   openIssues: z.number().int(),
+  myOpenIssues: z.number().int(),
+  statuses: z.array(status),
+  /** The active one. */
+  sprint: sprint.nullable(),
   lastChange: z.object({
     at: when,
     action: z.string(),
@@ -262,14 +348,52 @@ export const card = z.object({
   dueOn: z.string().nullable(),
   assignee: person.nullable(),
   parent: z.object({ key: z.string(), title: z.string() }).nullable(),
+  /** Empty for the backlog, and for epics and subtasks. */
+  sprintId: id.nullable(),
   version: z.number(),
   comments: z.number(),
   subtasks: z.object({ done: z.number(), total: z.number() }),
   claude: claudeMark.nullable(),
 });
+/** A line in the Backlog, Issues and My issues. */
+export const issueRow = z.object({
+  key: z.string(),
+  type: issueType,
+  title: z.string(),
+  status,
+  priority,
+  points: z.number().nullable(),
+  dueOn: z.string().nullable(),
+  assignee: person.nullable(),
+  parent: z.object({ key: z.string(), title: z.string(), type: issueType }).nullable(),
+  sprint: z.object({ id, name: z.string() }).nullable(),
+  version: z.number(),
+  updatedAt: when,
+  claude: claudeMark.nullable(),
+});
+export const issueList = z.object({
+  issues: z.array(issueRow),
+  total: z.number().int(),
+  /** Send as "cursor" for more. Empty at the end. */
+  next: z.string().nullable(),
+  /** How many match for each person, whoever is chosen. An empty id is nobody. */
+  people: z.array(z.object({ id: id.nullable(), issues: z.number().int() })),
+});
+export const backlog = z.object({
+  /** The active sprint first, then the planned ones. */
+  sprints: z.array(sprint.extend({ rows: z.array(issueRow) })),
+  /** Open issues in no sprint. issues can be more than the rows, which stop at 500. */
+  backlog: z.object({
+    issues: z.number().int(),
+    points: z.number().int(),
+    rows: z.array(issueRow),
+  }),
+});
 export const board = z.object({
   /** False for a project where nothing has been created yet. */
   hasIssues: z.boolean(),
+  /** The active one. Without it, the board shows every open issue. */
+  sprint: sprint.nullable(),
   columns: z.array(status.extend({ issues: z.array(card) })),
 });
 export const issue = z.object({
@@ -286,6 +410,8 @@ export const issue = z.object({
   assignee: person.nullable(),
   reporter: person,
   parent: z.object({ key: z.string(), title: z.string(), type: issueType }).nullable(),
+  /** A subtask shows the sprint of its parent. */
+  sprint: z.object({ id, name: z.string(), state: sprintState }).nullable(),
   labels: z.array(z.string()),
   /** Subtasks, or the issues in an epic. Archived ones are left out. */
   children: z.array(
@@ -329,21 +455,22 @@ export const issueActivity = z.object({
   /** Older entries exist. Ask again with a higher limit. */
   more: z.boolean(),
 });
+const change = entry.extend({
+  /** The token it came through, to group one Claude's changes. Empty for a person's own. */
+  tokenId: id.nullable(),
+  action: z.string(),
+  field: z.string().nullable(),
+  oldValue: z.unknown(),
+  newValue: z.unknown(),
+  issue: z.object({ key: z.string(), type: issueType, title: z.string() }).nullable(),
+  /** Who was added, changed or removed, when the change is about a member. */
+  about: person.nullable(),
+});
+/** Newest first. */
+export const claudeChanges = z.array(change.extend({ project: z.string() }));
 export const projectActivity = z.object({
   /** Newest first. */
-  changes: z.array(
-    entry.extend({
-      /** The token it came through, to group one Claude's changes. Empty for a person's own. */
-      tokenId: id.nullable(),
-      action: z.string(),
-      field: z.string().nullable(),
-      oldValue: z.unknown(),
-      newValue: z.unknown(),
-      issue: z.object({ key: z.string(), type: issueType, title: z.string() }).nullable(),
-      /** Who was added, changed or removed, when the change is about a member. */
-      about: person.nullable(),
-    }),
-  ),
+  changes: z.array(change),
   /** Send as "after" for older changes. Empty when there are none. */
   next: id.nullable(),
 });

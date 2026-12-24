@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Tx } from '../db/client.js';
 import {
@@ -7,12 +7,13 @@ import {
   memberships,
   projectMembers,
   projects,
+  sprints,
   statuses,
   users,
   workspaces,
 } from '../db/schema.js';
 import type { Ctx } from './context.js';
-import { invalid } from './errors.js';
+import { AppError, invalid } from './errors.js';
 import { can } from './permissions.js';
 
 /*
@@ -66,11 +67,14 @@ export async function findProjectKey(tx: Tx, ctx: Ctx, text: string) {
     });
   }
   const open = all.filter((project) => !project.archivedAt);
-  throw invalid({
-    project: `Project "${text}" doesn't exist, or you don't have access to it. ${
+  // 404, the same as any address of a project that the person can't know exists.
+  throw new AppError(
+    404,
+    'not_found',
+    `Project "${text}" doesn't exist, or you don't have access to it. ${
       open.length > 0 ? `Projects you can open: ${show(open)}.` : 'You are not in any project yet.'
     }`,
-  });
+  );
 }
 
 /** A status in one project, or every status with that name when no project is given. */
@@ -206,6 +210,44 @@ export async function findLabel(tx: Tx, project: { id: string; key: string } | n
       rows.length > 0
         ? `"${text}" is not a label in ${project.key}. Its labels: ${list(rows.map((row) => row.name))}.`
         : `${project.key} has no labels yet.`,
+  });
+}
+
+/**
+ * A sprint in one project, or every sprint with that name when no project is given. "current" is the
+ * active one. Names are unique in a project, so with a project there is one result.
+ */
+export async function findSprints(
+  tx: Tx,
+  project: { id: string; key: string } | null,
+  field: string,
+  text: string,
+  visible?: string[],
+) {
+  const rows = await tx
+    .select({
+      id: sprints.id,
+      name: sprints.name,
+      state: sprints.state,
+      projectId: sprints.projectId,
+    })
+    .from(sprints)
+    .where(project ? eq(sprints.projectId, project.id) : undefined)
+    .orderBy(desc(sprints.createdAt));
+  const allowed = visible ? rows.filter((row) => visible.includes(row.projectId)) : rows;
+  const active = allowed.filter((row) => row.state === 'active');
+  const current = same(text) === 'current';
+  const found = current
+    ? active
+    : allowed.filter((row) => row.id === text.trim() || same(row.name) === same(text));
+  if (found.length > 0 || (current && !project)) return found;
+  const where = project ? project.key : 'the projects you can open';
+  const open = allowed.filter((row) => row.state !== 'completed');
+  const names = list([...new Set(open.map((row) => row.name))]);
+  throw invalid({
+    [field]: `${current ? `No sprint is active in ${where}.` : `"${text}" is not a sprint in ${where}.`} ${
+      names ? `Active and planned sprints: ${names}.` : 'There are no active or planned sprints.'
+    }`,
   });
 }
 

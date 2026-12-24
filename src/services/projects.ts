@@ -1,13 +1,22 @@
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { createProjectBody, updateProjectBody } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { issues, labels, projectMembers, projects, statuses, users } from '../db/schema.js';
+import {
+  issues,
+  labels,
+  projectMembers,
+  projects,
+  sprints,
+  statuses,
+  users,
+} from '../db/schema.js';
 import { record } from './activity.js';
 import type { Ctx } from './context.js';
 import { brokenUniqueRule, conflict, notFound } from './errors.js';
 import { findPerson, findProjectKey } from './names.js';
 import { can, permissionsInProject, requirePermission } from './permissions.js';
+import { summarise } from './sprint-views.js';
 
 const defaultStatuses = [
   { name: 'To do', category: 'todo' },
@@ -79,8 +88,8 @@ async function describe(tx: Tx, ctx: Ctx, project: FoundProject) {
 
 export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
   requirePermission(ctx, 'workspace.view');
-  const rows = await withWorkspace(ctx, (tx) =>
-    tx
+  const { rows, active, all } = await withWorkspace(ctx, async (tx) => {
+    const rows = await tx
       .select({
         id: projects.id,
         key: projects.key,
@@ -93,6 +102,11 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
         openIssues: sql<number>`(
           select count(*)::int from issues i join statuses s on s.id = i.status_id
           where i.project_id = ${projects.id} and i.archived_at is null
+            and i.type not in ('epic', 'subtask') and s.category <> 'done')`,
+        myOpenIssues: sql<number>`(
+          select count(*)::int from issues i join statuses s on s.id = i.status_id
+          where i.project_id = ${projects.id} and i.archived_at is null
+            and i.assignee_id = ${ctx.userId}
             and i.type not in ('epic', 'subtask') and s.category <> 'done')`,
         lastChange: sql<{ at: string; action: string; by: string; throughClaude: boolean }>`(
           select json_build_object('at', a.created_at, 'action', a.action, 'by', u.name,
@@ -113,10 +127,30 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
           can(ctx, 'project.view_all') ? undefined : isNotNull(projectMembers.id),
         ),
       )
-      .orderBy(asc(sql`lower(${projects.name})`), asc(projects.key)),
-  );
+      .orderBy(asc(sql`lower(${projects.name})`), asc(projects.key));
+    const ids = rows.map((row) => row.id);
+    const active =
+      ids.length > 0
+        ? await summarise(tx, and(inArray(sprints.projectId, ids), eq(sprints.state, 'active')))
+        : [];
+    const all = await tx
+      .select({
+        projectId: statuses.projectId,
+        id: statuses.id,
+        name: statuses.name,
+        category: statuses.category,
+      })
+      .from(statuses)
+      .where(inArray(statuses.projectId, ids))
+      .orderBy(asc(statuses.position));
+    return { rows, active, all };
+  });
   return rows.map(({ archivedAt, createdAt, lastChange, role, timeSharedFrom, ...row }) => ({
     ...row,
+    statuses: all
+      .filter((status) => status.projectId === row.id)
+      .map(({ id, name, category }) => ({ id, name, category })),
+    sprint: active.find((sprint) => sprint.projectId === row.id) ?? null,
     permissions: permissionsInProject(ctx, { role, timeSharedFrom }),
     archived: archivedAt !== null,
     createdAt: createdAt.toISOString(),

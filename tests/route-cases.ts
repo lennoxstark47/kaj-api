@@ -62,6 +62,29 @@ async function newComment(world: World) {
   return `${world.base}/comments/${(body as { id: string }).id}`;
 }
 
+let planned = 0;
+/** A sprint made for this case. Only one can be active, so an earlier one is completed first. */
+export async function newSprint(world: World, start = false) {
+  const { base, manager } = world;
+  const { body: all } = await manager.get(`${base}/projects/MED/sprints`).expect(200);
+  for (const { id } of (all as { id: string; state: string }[]).filter(
+    (s) => s.state === 'active',
+  )) {
+    await manager
+      .post(`${base}/sprints/${id}/complete`, { moveUnfinishedTo: 'backlog' })
+      .expect(200);
+  }
+  const { body } = await manager
+    .post(`${base}/projects/MED/sprints`, {
+      name: `Sprint ${(planned += 1)}`,
+      endsOn: '2099-01-01',
+    })
+    .expect(201);
+  const path = `${base}/sprints/${(body as { id: string }).id}`;
+  if (start) await manager.post(`${path}/start`).expect(200);
+  return path;
+}
+
 export const publicRoutes = [
   'GET /api/v1/health',
   'POST /api/v1/auth/login',
@@ -174,6 +197,44 @@ export const workspaceRoutes: Record<string, RouteCase> = {
   },
   'GET /projects/:key/board': {
     request: (w) => ({ path: `${w.base}/projects/MED/board` }),
+    expect: projectMembers(200),
+  },
+  'GET /claude-changes': {
+    request: (w) => ({ path: `${w.base}/claude-changes` }),
+    expect: everyone(200),
+  },
+  'GET /projects/:key/backlog': {
+    request: (w) => ({ path: `${w.base}/projects/MED/backlog` }),
+    expect: projectMembers(200),
+  },
+  'GET /projects/:key/sprints': {
+    request: (w) => ({ path: `${w.base}/projects/MED/sprints` }),
+    expect: projectMembers(200),
+  },
+  'POST /projects/:key/sprints': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/sprints`,
+      body: { name: `Next ${randomUUID()}` },
+    }),
+    expect: projectManagers(201),
+  },
+  'PATCH /sprints/:id': {
+    request: async (w) => ({ path: await newSprint(w), body: { goal: 'Ship it' } }),
+    expect: projectManagers(200),
+  },
+  'POST /sprints/:id/start': {
+    request: async (w) => ({ path: `${await newSprint(w)}/start` }),
+    expect: projectManagers(200),
+  },
+  'POST /sprints/:id/complete': {
+    request: async (w) => ({
+      path: `${await newSprint(w, true)}/complete`,
+      body: { moveUnfinishedTo: 'backlog' },
+    }),
+    expect: projectManagers(200),
+  },
+  'GET /issues': {
+    request: (w) => ({ path: `${w.base}/issues?project=MED` }),
     expect: projectMembers(200),
   },
   'POST /issues': {

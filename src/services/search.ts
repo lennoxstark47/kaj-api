@@ -1,18 +1,31 @@
-import { and, asc, desc, eq, gte, inArray, isNull, notInArray, sql, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  notInArray,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import { alias, type PgSelect } from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 import type { IssueType, priority, statusCategory } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { issues, projects, statuses, users } from '../db/schema.js';
+import { issues, projects, sprints, statuses, users } from '../db/schema.js';
 import type { Ctx } from './context.js';
 import { invalid } from './errors.js';
-import { readKey } from './issue-views.js';
+import { claudeMark, parents, readKey, showMark, sprintOf } from './issue-views.js';
 import {
   findLabel,
   findMoment,
   findParentKey,
   findPerson,
   findProjectKey,
+  findSprints,
   findStatuses,
   visibleProjects,
 } from './names.js';
@@ -26,65 +39,84 @@ export type IssueSearch = {
   project?: string | undefined;
   status?: string[] | undefined;
   statusCategory?: z.infer<typeof statusCategory>[] | undefined;
-  /** "none" finds issues nobody is assigned to. */
-  assignee?: string | undefined;
+  /** Any of these. "none" finds issues nobody is assigned to. */
+  assignee?: string[] | undefined;
   type?: IssueType[] | undefined;
   priority?: z.infer<typeof priority>[] | undefined;
-  epic?: string | undefined;
+  epic?: string[] | undefined;
+  /** Any of these. "current" is the active sprint and "backlog" is no sprint. */
+  sprint?: string[] | undefined;
   label?: string | undefined;
   updatedSince?: string | undefined;
   includeArchived?: boolean | undefined;
   sort?: IssueSort | undefined;
   limit: number;
   cursor?: string | undefined;
+  countPeople?: boolean | undefined;
 };
 
 const assignees = alias(users, 'assignees');
-const parents = alias(issues, 'parents');
 
-const shortColumns = {
+const columns = {
   number: issues.number,
   projectKey: projects.key,
   type: issues.type,
   title: issues.title,
-  status: { name: statuses.name, category: statuses.category },
+  status: { id: statuses.id, name: statuses.name, category: statuses.category },
   priority: issues.priority,
-  assignee: assignees.name,
+  assignee: { id: assignees.id, name: assignees.name },
   points: issues.points,
   dueOn: issues.dueOn,
-  parentNumber: parents.number,
+  parent: { number: parents.number, title: parents.title, type: parents.type },
+  sprint: { id: sprints.id, name: sprints.name },
   version: issues.version,
   archivedAt: issues.archivedAt,
+  updatedAt: issues.updatedAt,
+  claude: claudeMark,
 };
 
-const selectShort = (tx: Tx) =>
+/** What a list of issues shows. */
+export const selectRows = (tx: Tx) =>
   tx
-    .select(shortColumns)
+    .select(columns)
     .from(issues)
     .innerJoin(projects, eq(projects.id, issues.projectId))
     .innerJoin(statuses, eq(statuses.id, issues.statusId))
     .leftJoin(assignees, eq(assignees.id, issues.assigneeId))
     .leftJoin(parents, eq(parents.id, issues.parentId))
+    .leftJoin(sprints, sql`${sprints.id} = ${sprintOf}`)
     .$dynamic();
 
-type ShortRow = Awaited<ReturnType<typeof selectShort>>[number];
-const showShort = ({ number, projectKey, parentNumber, archivedAt, ...row }: ShortRow) => ({
+type Row = Awaited<ReturnType<typeof selectRows>>[number];
+export const showRow = ({
+  number,
+  projectKey,
+  parent,
+  archivedAt,
+  updatedAt,
+  claude,
+  ...row
+}: Row) => ({
   key: `${projectKey}-${number}`,
   ...row,
-  parent: parentNumber === null ? null : `${projectKey}-${parentNumber}`,
+  parent: parent && { ...parent, key: `${projectKey}-${parent.number}` },
   archived: archivedAt !== null,
+  updatedAt: updatedAt.toISOString(),
+  claude: showMark(claude),
 });
-export type ShortIssue = ReturnType<typeof showShort>;
+export type IssueRowView = ReturnType<typeof showRow>;
 
 /** These issues, in this order. For the answer to a change, so access was already checked. */
 export async function shortIssues(tx: Tx, ids: string[]) {
-  const rows = await selectShort(tx)
+  const rows = await selectRows(tx)
     .where(inArray(issues.id, ids))
     .orderBy(sql`array_position(${sql.param(ids)}::uuid[], ${issues.id})`);
-  return rows.map(showShort);
+  return rows.map(showRow);
 }
 
 const contains = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+
+const fullKey = sql`${projects.key} || '-' || ${issues.number}`;
 
 /** Full text, or every word somewhere in the issue, or a title that is spelled nearly the same. */
 function matches(text: string) {
@@ -93,11 +125,12 @@ function matches(text: string) {
     (word) =>
       sql`(${issues.title} ilike ${contains(word)} or ${issues.description} ilike ${contains(word)})`,
   );
-  const key = readKey(text);
+  // A whole key, or the start of one while it is being typed.
+  const key = /^[a-z][a-z0-9]{1,9}-\d*$/i.test(text) ? `${text}%` : undefined;
   return sql`(issues.search @@ websearch_to_tsquery('simple', ${text})
     or (${sql.join(everyWord, sql` and `)})
     or word_similarity(${text}, ${issues.title}) >= 0.6
-    ${key ? sql`or (${projects.key} = ${key.project} and ${issues.number} = ${key.number})` : sql``})`;
+    ${key ? sql`or ${fullKey} ilike ${key}` : sql``})`;
 }
 
 const priorityOrder = sql`array_position(array['urgent', 'high', 'medium', 'low'], ${issues.priority})`;
@@ -110,7 +143,8 @@ function order(sort: IssueSort, text: string | undefined): SQL[] {
       return [
         sql`(ts_rank(issues.search, websearch_to_tsquery('simple', ${text}))
           + word_similarity(${text}, ${issues.title})
-          + case when ${issues.title} ilike ${contains(text)} then 1 else 0 end) desc`,
+          + case when ${issues.title} ilike ${contains(text)} then 1 else 0 end
+          + case when ${fullKey} ilike ${text} then 9 else 0 end) desc`,
         ...last,
       ];
     case 'board':
@@ -164,26 +198,30 @@ export async function searchIssues(ctx: Ctx, input: IssueSearch) {
       );
     }
     if (input.statusCategory) where.push(inArray(statuses.category, input.statusCategory));
-    if (input.assignee) {
-      where.push(
-        input.assignee.trim().toLowerCase() === 'none'
-          ? isNull(issues.assigneeId)
-          : eq(
-              issues.assigneeId,
-              // Without "project": someone may still be assigned after leaving it.
-              (await findPerson(tx, ctx, 'assignee', input.assignee, { includeFormer: true })).id,
-            ),
-      );
-    }
     if (input.priority) where.push(inArray(issues.priority, input.priority));
     if (input.epic) {
-      const key = readKey(input.epic);
-      if (!project && !key) {
-        throw invalid({ epic: 'Give the project too, or use the key of the epic.' });
+      const wanted: SQL[] = [];
+      for (const epic of input.epic) {
+        if (!project && !readKey(epic)) {
+          throw invalid({ epic: 'Give the project too, or use the key of the epic.' });
+        }
+        const key = readKey(
+          project ? await findParentKey(tx, project, 'epic', epic, 'epic') : epic,
+        )!;
+        wanted.push(sql`(${parents.number} = ${key.number} and ${projects.key} = ${key.project})`);
       }
-      const parentKey = project ? await findParentKey(tx, project, 'epic', input.epic, 'epic') : '';
-      const wanted = readKey(parentKey || input.epic)!;
-      where.push(sql`${parents.number} = ${wanted.number}`, eq(projects.key, wanted.project));
+      where.push(or(...wanted));
+    }
+    if (input.sprint) {
+      const wanted: SQL[] = [];
+      for (const text of input.sprint) {
+        if (text.trim().toLowerCase() === 'backlog') wanted.push(sql`${sprintOf} is null`);
+        else {
+          const found = await findSprints(tx, project, 'sprint', text, inside);
+          for (const { id } of found) wanted.push(sql`${sprintOf} = ${id}`);
+        }
+      }
+      where.push(wanted.length > 0 ? or(...wanted) : sql`false`);
     }
     if (input.label) {
       const names = await findLabel(tx, project, input.label);
@@ -198,6 +236,20 @@ export async function searchIssues(ctx: Ctx, input: IssueSearch) {
       where.push(gte(issues.updatedAt, since));
     }
 
+    // Kept apart, because the counts beside each person leave out this filter.
+    const assigned: SQL[] = [];
+    for (const text of input.assignee ?? []) {
+      assigned.push(
+        text.trim().toLowerCase() === 'none'
+          ? isNull(issues.assigneeId)
+          : eq(
+              issues.assigneeId,
+              // Without "project": someone may still be assigned after leaving it.
+              (await findPerson(tx, ctx, 'assignee', text, { includeFormer: true })).id,
+            ),
+      );
+    }
+
     // One issue asked for by its key is shown whatever its type.
     const byKey = text !== undefined && readKey(text) !== undefined;
     const typed = input.type
@@ -205,24 +257,35 @@ export async function searchIssues(ctx: Ctx, input: IssueSearch) {
       : byKey
         ? undefined
         : notInArray(issues.type, ['epic', 'subtask']);
-    if (inside.length === 0) return { issues: [], total: 0, next: null };
-    const rows = await selectShort(tx)
-      .where(and(...where, typed))
+    if (inside.length === 0) return { issues: [], total: 0, next: null, people: [] };
+    const everyone = and(...where, typed);
+    const matching = and(everyone, or(...assigned));
+    const rows = await selectRows(tx)
+      .where(matching)
       .orderBy(...order(input.sort ?? 'relevance', text))
       .limit(input.limit)
       .offset(offset);
-    const [counted] = await tx
-      .select({ total: sql<number>`count(*)::int` })
-      .from(issues)
-      .innerJoin(projects, eq(projects.id, issues.projectId))
-      .innerJoin(statuses, eq(statuses.id, issues.statusId))
-      .leftJoin(parents, eq(parents.id, issues.parentId))
-      .where(and(...where, typed));
+    const joined = <T extends PgSelect>(query: T) =>
+      query
+        .innerJoin(projects, eq(projects.id, issues.projectId))
+        .innerJoin(statuses, eq(statuses.id, issues.statusId))
+        .leftJoin(parents, eq(parents.id, issues.parentId));
+    const count = sql<number>`count(*)::int`;
+    const [counted] = await joined(tx.select({ total: count }).from(issues).$dynamic()).where(
+      matching,
+    );
+    const people = input.countPeople
+      ? await joined(tx.select({ id: issues.assigneeId, issues: count }).from(issues).$dynamic())
+          .where(everyone)
+          .groupBy(issues.assigneeId)
+      : [];
     const end = offset + rows.length;
     return {
-      issues: rows.map(showShort),
+      issues: rows.map(showRow),
       total: counted!.total,
       next: end < counted!.total ? `after-${end}` : null,
+      /** How many match for each person, whoever is chosen. An empty id is nobody. */
+      people,
     };
   });
 }

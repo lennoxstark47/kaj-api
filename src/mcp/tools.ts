@@ -8,6 +8,8 @@ import * as people from '../services/people.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
 import * as search from '../services/search.js';
+import * as sprints from '../services/sprints.js';
+import type { SprintSummary } from '../services/sprint-views.js';
 import type { Ctx } from '../services/context.js';
 import { tool, type Tool } from './tool.js';
 
@@ -67,18 +69,18 @@ const shortIssue = z.object({
   archived: z.boolean(),
   url: z.string(),
 });
-const showShort = (ctx: Ctx, issue: search.ShortIssue) => ({
+const showShort = (ctx: Ctx, issue: search.IssueRowView) => ({
   key: issue.key,
   title: issue.title,
   type: issue.type,
   status: issue.status.name,
   status_category: issue.status.category,
   priority: issue.priority,
-  assignee: issue.assignee,
+  assignee: issue.assignee?.name ?? null,
   points: issue.points,
   due: issue.dueOn,
-  parent: issue.parent,
-  sprint: null,
+  parent: issue.parent?.key ?? null,
+  sprint: issue.sprint?.name ?? null,
   archived: issue.archived,
   url: issueUrl(ctx, issue.key),
 });
@@ -88,7 +90,7 @@ const changedIssues = z.object({
   ),
   notice,
 });
-const showChanged = (ctx: Ctx, result: { issues: search.ShortIssue[] }) => ({
+const showChanged = (ctx: Ctx, result: { issues: search.IssueRowView[] }) => ({
   issues: result.issues.map((issue) => ({ ...showShort(ctx, issue), version: issue.version })),
   notice: userText,
 });
@@ -107,12 +109,15 @@ function plain(value: unknown): z.input<typeof historyValue> {
     return value;
   }
   if (Array.isArray(value)) return value.map(String);
-  const { key, title, name: named, role } = value as Record<string, unknown>;
+  const { key, title, name: named, role, ...more } = value as Record<string, unknown>;
+  // A change to a sprint itself says which sprint, and the value.
+  if ('value' in more)
+    return `${String(named)}: ${String((more.value as string | null) ?? 'none')}`;
   if (typeof key === 'string' && typeof title === 'string') return `${key} (${title})`;
   for (const text of [named, title, role]) if (typeof text === 'string') return text;
   return null;
 }
-const fieldNames: Record<string, string> = { dueOn: 'due' };
+const fieldNames: Record<string, string> = { dueOn: 'due', startsOn: 'start', endsOn: 'end' };
 const showField = (field: string | null) => field && (fieldNames[field] ?? field);
 
 const today = (timeZone: string) =>
@@ -137,6 +142,11 @@ const fields = {
     .describe(
       'For a story, task or bug: its epic. For a subtask: the story, task or bug it belongs to. A key or the exact title. null for none',
     ),
+  sprint: name
+    .nullable()
+    .describe(
+      'A sprint name, "current" for the active sprint, or "backlog" for none. Not for epics or subtasks: a subtask is in the sprint of its parent',
+    ),
 };
 const label = c.issueText.label;
 
@@ -150,6 +160,7 @@ const newIssue = z.object({
   due: fields.due.optional(),
   assignee: fields.assignee.optional(),
   parent: fields.parent.optional(),
+  sprint: fields.sprint.optional().describe(`${fields.sprint.description}. Backlog if left out`),
   labels: z.array(label).max(20).optional().describe('New labels are created'),
 });
 const issueChanges = z
@@ -254,10 +265,11 @@ const getProject = tool({
   }),
   run: async (ctx, input) => {
     const key = await projects.resolveProjectKey(ctx, input.project);
-    const [found, counts, members] = await Promise.all([
+    const [found, counts, members, active] = await Promise.all([
       projects.getProject(ctx, key),
       search.countByStatus(ctx, key),
       projectMembers.listProjectMembers(ctx, key),
+      sprints.listSprints(ctx, key, 'active'),
     ]);
     return {
       key: found.key,
@@ -269,7 +281,7 @@ const getProject = tool({
       epics: found.epics,
       labels: found.labels,
       members: members.map((member) => ({ name: member.name, role: member.role })),
-      active_sprint: null,
+      active_sprint: active[0]?.name ?? null,
       url: pageOf(ctx, `${found.key}/board`),
       notice: userText,
     };
@@ -297,11 +309,17 @@ const searchIssues = tool({
     status_category: oneOrMany(c.statusCategory)
       .optional()
       .describe('todo: not started. active: being worked on. done: finished'),
-    assignee: name.optional().describe('A name, an email address, "me", or "none" for nobody'),
+    assignee: oneOrMany(name)
+      .optional()
+      .describe('A name, an email address, "me", or "none" for nobody'),
     type: oneOrMany(c.issueType).optional(),
     priority: oneOrMany(c.priority).optional(),
-    epic: name.optional().describe('Key of an epic, or its title if you also give the project'),
-    sprint: name.optional().describe('A sprint name, or "current" for the active one'),
+    epic: oneOrMany(name)
+      .optional()
+      .describe('Key of an epic, or its title if you also give the project'),
+    sprint: oneOrMany(name)
+      .optional()
+      .describe('A sprint name, "current" for the active one, or "backlog" for issues in none'),
     label: name.optional(),
     updated_since: name
       .optional()
@@ -320,23 +338,19 @@ const searchIssues = tool({
     issues: z.array(shortIssue),
     total: z.number(),
     next_cursor: nextCursor,
-    note: z.string().optional(),
     notice,
   }),
-  run: async (ctx, { status_category, updated_since, include_archived, sprint, ...input }) => {
-    const found = sprint
-      ? { issues: [], total: 0, next: null }
-      : await search.searchIssues(ctx, {
-          ...input,
-          statusCategory: status_category,
-          updatedSince: updated_since,
-          includeArchived: include_archived,
-        });
+  run: async (ctx, { status_category, updated_since, include_archived, ...input }) => {
+    const found = await search.searchIssues(ctx, {
+      ...input,
+      statusCategory: status_category,
+      updatedSince: updated_since,
+      includeArchived: include_archived,
+    });
     return {
       issues: found.issues.map((issue) => showShort(ctx, issue)),
       total: found.total,
       next_cursor: found.next,
-      ...(sprint ? { note: noSprints } : {}),
       notice: userText,
     };
   },
@@ -431,7 +445,7 @@ const getIssue = tool({
       due: issue.dueOn,
       labels: issue.labels,
       parent: issue.parent,
-      sprint: null,
+      sprint: issue.sprint?.name ?? null,
       children: issue.children.map((child) => ({
         key: child.key,
         title: child.title,
@@ -474,36 +488,52 @@ const getIssue = tool({
   },
 });
 
-const noSprints = 'Kaj has no sprints yet, so there is nothing to show for one.';
+const sprintState = z.enum(['planned', 'active', 'completed']);
+const sprintRecord = z.object({
+  name: z.string(),
+  state: sprintState,
+  goal: z.string().nullable(),
+  start: z.string().nullable(),
+  end: z.string().nullable(),
+  days_left: z.number().nullable().describe('For the active sprint. Negative when it is late'),
+  issues: z
+    .number()
+    .describe('Stories, tasks and bugs. For a completed sprint, only finished ones'),
+  points: z.number().describe('For a completed sprint, what it held when it ended'),
+  points_done: z.number(),
+});
+const showSprint = (sprint: SprintSummary) => ({
+  name: sprint.name,
+  state: sprint.state,
+  goal: sprint.goal,
+  start: sprint.startsOn,
+  end: sprint.endsOn,
+  days_left: sprint.daysLeft,
+  issues: sprint.issues,
+  points: sprint.points.total,
+  points_done: sprint.points.done,
+});
+
 const listSprints = tool({
   name: 'list_sprints',
   title: 'List sprints',
   kind: 'read',
   permission: 'project.view',
   description:
-    "A project's sprints with their dates and points. For the issues in a sprint use search_issues with sprint.",
+    "A project's sprints with their dates and points: the active one, then planned ones, then completed ones. Points leave out epics and subtasks. For the issues in a sprint use search_issues with sprint.",
   input: z.object({
     project: project.describe('Project key or name'),
-    state: z.enum(['planned', 'active', 'completed']).optional(),
+    state: sprintState.optional(),
   }),
-  output: z.object({
-    sprints: z.array(
-      z.object({
-        name: z.string(),
-        state: z.enum(['planned', 'active', 'completed']),
-        goal: z.string().nullable(),
-        start: z.string().nullable(),
-        end: z.string().nullable(),
-        points: z.number(),
-        points_done: z.number(),
-      }),
-    ),
-    note: z.string().optional(),
-  }),
-  // Sprints come in phase 4. Until then this only checks that the project can be opened.
+  output: z.object({ sprints: z.array(sprintRecord), url: z.string(), notice }),
   run: async (ctx, input) => {
-    await projects.resolveProjectKey(ctx, input.project);
-    return { sprints: [], note: noSprints };
+    const key = await projects.resolveProjectKey(ctx, input.project);
+    const found = await sprints.listSprints(ctx, key, input.state);
+    return {
+      sprints: found.map(showSprint),
+      url: pageOf(ctx, `${key}/backlog`),
+      notice: userText,
+    };
   },
 });
 
@@ -686,6 +716,103 @@ const addComment = tool({
   },
 });
 
+const changedSprint = z.object({ sprint: sprintRecord, url: z.string(), notice });
+const { name: sprintName, goal, startsOn, endsOn } = c.createSprintBody.shape;
+
+const createSprint = tool({
+  name: 'create_sprint',
+  title: 'Plan a sprint',
+  kind: 'add',
+  permission: 'sprint.manage',
+  description:
+    'Creates a planned sprint. It starts only with start_sprint. To put issues in it, use update_issues with sprint. Look at list_sprints first, to name it like the others and not make one that is already planned.',
+  input: z.object({
+    project: project.describe('Project key or name'),
+    name: sprintName.describe('Such as "Sprint 7"'),
+    goal: goal.describe('What the sprint should achieve, in a sentence'),
+    start: startsOn.describe('A date, such as 2026-12-31'),
+    end: endsOn.describe('The last day. Needed before it can start'),
+    request_id: requestId,
+  }),
+  output: changedSprint,
+  run: async (ctx, { start, end, request_id, ...input }) => {
+    const made = await sprints.createSprintOnce(ctx, {
+      ...input,
+      startsOn: start,
+      endsOn: end,
+      requestId: request_id,
+    });
+    return {
+      sprint: showSprint(made.sprint),
+      url: pageOf(ctx, `${made.project}/backlog`),
+      notice: userText,
+    };
+  },
+});
+
+const startSprint = tool({
+  name: 'start_sprint',
+  title: 'Start a sprint',
+  kind: 'advance',
+  permission: 'sprint.manage',
+  description:
+    "Starts a planned sprint, so the board shows its issues. Only when the person asks for it: it can't be undone. Fails if another sprint is active. If the sprint has no end date, ask the person for one.",
+  input: z.object({
+    project: project.describe('Project key or name'),
+    sprint: name.describe('The name of a planned sprint'),
+    start: c.startSprintBody.shape.startsOn.describe('Left out: its own start date, or today'),
+    end: c.startSprintBody.shape.endsOn.describe('Left out: its own end date'),
+  }),
+  output: changedSprint,
+  run: async (ctx, { start, end, ...input }) => {
+    const started = await sprints.startNamedSprint(ctx, {
+      ...input,
+      startsOn: start,
+      endsOn: end,
+    });
+    return {
+      sprint: showSprint(started.sprint),
+      url: pageOf(ctx, `${started.project}/board`),
+      notice: userText,
+    };
+  },
+});
+
+const completeSprint = tool({
+  name: 'complete_sprint',
+  title: 'Complete a sprint',
+  kind: 'advance',
+  permission: 'sprint.manage',
+  description:
+    'Completes the active sprint. Finished issues stay in it and the rest move to where you say. It can\'t be undone. If the person hasn\'t said where unfinished issues go, ask. For "the next sprint", look up the planned sprints with list_sprints. Tell the person what moved.',
+  input: z.object({
+    project: project.describe('Project key or name'),
+    sprint: name.describe('The name of the active sprint, or "current"'),
+    move_unfinished_to: name.describe('"backlog", or the name of a planned sprint'),
+  }),
+  output: z.object({
+    sprint: sprintRecord,
+    finished: z.number().describe('Issues that were finished'),
+    moved_to: z.string(),
+    moved: z.array(shortIssue).describe('The unfinished issues, now in moved_to'),
+    notice,
+  }),
+  run: async (ctx, input) => {
+    const result = await sprints.completeNamedSprint(ctx, {
+      project: input.project,
+      sprint: input.sprint,
+      moveUnfinishedTo: input.move_unfinished_to,
+    });
+    return {
+      sprint: showSprint(result.sprint),
+      finished: result.finished,
+      moved_to: result.movedTo?.name ?? 'backlog',
+      moved: result.moved.map((issue) => showShort(ctx, issue)),
+      notice: userText,
+    };
+  },
+});
+
 const archiveIssues = tool({
   name: 'archive_issues',
   title: 'Archive or restore issues',
@@ -713,5 +840,8 @@ export const tools: Tool[] = [
   createIssues,
   updateIssues,
   addComment,
+  createSprint,
+  startSprint,
+  completeSprint,
   archiveIssues,
 ];

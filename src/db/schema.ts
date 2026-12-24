@@ -321,7 +321,70 @@ export const requestKeys = pgTable(
   ],
 );
 
-/** sprint_id joins in phase 4 and estimate_minutes in phase 5. */
+/** Work planned for a stretch of time. Planned, then active, then completed, and never back. */
+export const sprints = pgTable(
+  'sprints',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    goal: text('goal'),
+    startsOn: date('starts_on', { mode: 'string' }),
+    endsOn: date('ends_on', { mode: 'string' }),
+    state: text('state', { enum: ['planned', 'active', 'completed'] })
+      .notNull()
+      .default('planned'),
+    completedAt: at('completed_at'),
+  },
+  (t) => [
+    unique('sprints_workspace_id').on(t.workspaceId, t.id),
+    // Claude refers to sprints by name.
+    uniqueIndex('sprints_project_name').on(t.projectId, sql`lower(${t.name})`),
+    uniqueIndex('sprints_one_active')
+      .on(t.projectId)
+      .where(sql`state = 'active'`),
+    foreignKey({
+      name: 'sprints_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    inWorkspace(),
+    check('sprints_state', sql`state in ('planned', 'active', 'completed')`),
+    check('sprints_dates_in_order', sql`ends_on >= starts_on`),
+    check(
+      'sprints_dates_known',
+      sql`state = 'planned' or (starts_on is not null and ends_on is not null)`,
+    ),
+    check('sprints_completed', sql`(state = 'completed') = (completed_at is not null)`),
+  ],
+);
+
+/** The points in a sprint at the end of each day it was active. Today's row is the figure so far. */
+export const sprintDays = pgTable(
+  'sprint_days',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    sprintId: uuid('sprint_id').notNull(),
+    day: date('day', { mode: 'string' }).notNull(),
+    pointsTotal: integer('points_total').notNull(),
+    pointsDone: integer('points_done').notNull(),
+  },
+  (t) => [
+    unique('sprint_days_sprint_day').on(t.sprintId, t.day),
+    foreignKey({
+      name: 'sprint_days_sprint',
+      columns: [t.workspaceId, t.sprintId],
+      foreignColumns: [sprints.workspaceId, sprints.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** estimate_minutes joins in phase 5. */
 export const issues = pgTable(
   'issues',
   {
@@ -342,6 +405,8 @@ export const issues = pgTable(
     assigneeId: uuid('assignee_id'),
     reporterId: uuid('reporter_id').notNull(),
     parentId: uuid('parent_id'),
+    /** Always empty for a subtask, which is in its parent's sprint, and for an epic. */
+    sprintId: uuid('sprint_id'),
     rank: byteText('rank').notNull(),
     version: integer('version').notNull().default(1),
     completedAt: at('completed_at'),
@@ -355,6 +420,7 @@ export const issues = pgTable(
     index('issues_status').on(t.projectId, t.statusId),
     index('issues_parent').on(t.parentId),
     index('issues_assignee').on(t.workspaceId, t.assigneeId),
+    index('issues_sprint').on(t.sprintId),
     foreignKey({
       name: 'issues_project',
       columns: [t.workspaceId, t.projectId],
@@ -380,7 +446,13 @@ export const issues = pgTable(
       columns: [t.workspaceId, t.parentId],
       foreignColumns: [t.workspaceId, t.id],
     }),
+    foreignKey({
+      name: 'issues_sprint_link',
+      columns: [t.workspaceId, t.sprintId],
+      foreignColumns: [sprints.workspaceId, sprints.id],
+    }),
     inWorkspace(),
+    check('issues_no_own_sprint', sql`sprint_id is null or type not in ('epic', 'subtask')`),
     check('issues_type', sql`type in ('epic', 'story', 'task', 'bug', 'subtask')`),
     check('issues_priority', sql`priority in ('urgent', 'high', 'medium', 'low')`),
     check('issues_points', sql`points >= 0`),

@@ -8,6 +8,8 @@ import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
+import * as search from '../services/search.js';
+import * as sprints from '../services/sprints.js';
 import * as tokens from '../services/tokens.js';
 import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.js';
 
@@ -289,6 +291,17 @@ export const routes: Route[] = [
 
   workspaceRoute(
     'get',
+    '/claude-changes',
+    'workspace.view',
+    {
+      summary: 'What Claude changed for you, newest first',
+      query: c.claudeChangesQuery,
+      response: c.claudeChanges,
+    },
+    async ({ query }, ctx) => (await changes.getClaudeChanges(ctx, query.limit)).changes,
+  ),
+  workspaceRoute(
+    'get',
     '/projects/:key/activity',
     'project.view',
     {
@@ -300,13 +313,99 @@ export const routes: Route[] = [
     ({ params, query }, ctx) => changes.getProjectActivity(ctx, params.key, query),
   ),
 
+  // Sprints
+  workspaceRoute(
+    'get',
+    '/projects/:key/backlog',
+    'project.view',
+    {
+      summary: 'Active and planned sprints with their issues, and open issues in no sprint',
+      params: keyParam,
+      response: c.backlog,
+    },
+    ({ params }, ctx) => sprints.getBacklog(ctx, params.key),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/sprints',
+    'project.view',
+    {
+      summary: 'List sprints: the active one, then planned, then completed',
+      params: keyParam,
+      response: z.array(c.sprint),
+    },
+    ({ params }, ctx) => sprints.listSprints(ctx, params.key),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/sprints',
+    'sprint.manage',
+    {
+      summary: 'Plan a sprint',
+      params: keyParam,
+      body: c.createSprintBody,
+      response: c.sprint,
+      status: 201,
+    },
+    ({ params, body }, ctx) => sprints.createSprint(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'patch',
+    '/sprints/:id',
+    'sprint.manage',
+    {
+      summary: 'Change the name, goal or dates of a sprint that is not completed',
+      params: idParam,
+      body: c.updateSprintBody,
+      response: c.sprint,
+    },
+    ({ params, body }, ctx) => sprints.updateSprint(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/sprints/:id/start',
+    'sprint.manage',
+    {
+      summary: 'Start a planned sprint. 409 if another is active',
+      params: idParam,
+      body: c.startSprintBody,
+      response: c.sprint,
+    },
+    ({ params, body }, ctx) => sprints.startSprint(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/sprints/:id/complete',
+    'sprint.manage',
+    {
+      summary: 'Complete the active sprint, and move its unfinished issues',
+      params: idParam,
+      body: c.completeSprintBody,
+      response: c.completedSprint,
+    },
+    ({ params, body }, ctx) => sprints.completeSprint(ctx, params.id, body),
+  ),
+
   // Issues
+  workspaceRoute(
+    'get',
+    '/issues',
+    'workspace.view',
+    {
+      summary: 'Search and filter, in one project or every project you can open',
+      query: c.issuesQuery,
+      response: c.issueList,
+    },
+    ({ query: { category, ...query } }, ctx) =>
+      search.searchIssues(ctx, { ...query, statusCategory: category, countPeople: true }),
+  ),
   workspaceRoute(
     'get',
     '/projects/:key/board',
     'project.view',
     {
-      summary: 'Open issues by status, with those finished in the last 14 days',
+      summary:
+        'The active sprint by status, or open issues with those finished in the last 14 days',
       params: keyParam,
       query: c.boardQuery,
       response: c.board,
@@ -344,7 +443,7 @@ export const routes: Route[] = [
     '/issues/:key/move',
     'issue.write',
     {
-      summary: 'Change status and order in one step',
+      summary: 'Change status, sprint and order in one step',
       params: keyParam,
       body: c.moveIssueBody,
       response: c.issue,

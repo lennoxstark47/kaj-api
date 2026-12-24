@@ -82,12 +82,13 @@ const through = (by: 'everyone' | 'people' | 'claude') =>
 
 const kinds = {
   any: undefined,
-  created: inArray(activity.action, ['issue.created', 'project.created']),
+  created: inArray(activity.action, ['issue.created', 'project.created', 'sprint.created']),
   status: and(eq(activity.action, 'issue.updated'), eq(activity.field, 'status')),
   details: or(
     and(eq(activity.action, 'issue.updated'), ne(activity.field, 'status')),
     eq(activity.action, 'project.renamed'),
     sql`${activity.action} like 'member.%'`,
+    inArray(activity.action, ['sprint.updated', 'sprint.started', 'sprint.completed']),
   ),
   comments: sql`${activity.action} like 'comment.%'`,
   archived: sql`split_part(${activity.action}, '.', 2) in ('archived', 'restored')`,
@@ -109,6 +110,10 @@ export async function getProjectActivity(
     return selectChanges(tx, where, { limit, after });
   });
 }
+
+/** The latest of what Claude did for you, in every project you can open. */
+export const getClaudeChanges = (ctx: Ctx, limit: number) =>
+  searchChanges(ctx, { actor: ctx.userId, via: 'claude', limit });
 
 export type ChangeSearch = {
   project?: string | undefined;

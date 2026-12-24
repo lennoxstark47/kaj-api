@@ -62,7 +62,8 @@ describe('search', () => {
     ['the earliest due first', { sort: 'due', limit: 1 }, ['MED-5']],
     ['updated today', { updated_since: 'today', sort: 'board' }, ['MED-2', 'MED-4', 'MED-5']],
     ['not updated since next year', { updated_since: '2099-01-01' }, []],
-    ['no sprint yet', { sprint: 'current' }, []],
+    ['nothing in a sprint when none is active', { sprint: 'current' }, []],
+    ['the start of a key', { query: 'med-', sort: 'board' }, ['MED-2', 'MED-4', 'MED-5']],
   ])('finds %s', async (_what, input, expected) => {
     expect(await keys(input)).toEqual(expected);
   });

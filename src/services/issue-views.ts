@@ -3,11 +3,21 @@ import { alias } from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 import type { issueActivityQuery, IssueType } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { activity, comments, issueLabels, issues, labels, statuses, users } from '../db/schema.js';
+import {
+  activity,
+  comments,
+  issueLabels,
+  issues,
+  labels,
+  sprints,
+  statuses,
+  users,
+} from '../db/schema.js';
 import type { Ctx } from './context.js';
 import { notFound } from './errors.js';
 import { permissionsInProject } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
+import { summarise } from './sprint-views.js';
 
 export type IssueRow = typeof issues.$inferSelect;
 
@@ -32,7 +42,9 @@ export async function findIssue(tx: Tx, ctx: Ctx, key: string, options: { lock?:
 
 const status = { id: statuses.id, name: statuses.name, category: statuses.category };
 const assignees = alias(users, 'assignees');
-const parents = alias(issues, 'parents');
+export const parents = alias(issues, 'parents');
+/** A subtask is in its parent's sprint. For queries that join parents. */
+export const sprintOf = sql`case when ${issues.type} = 'subtask' then ${parents.sprintId} else ${issues.sprintId} end`;
 
 type ClaudeMark = { action: 'created' | 'moved' | 'updated' | 'restored'; at: string; by: string };
 
@@ -40,7 +52,7 @@ type ClaudeMark = { action: 'created' | 'moved' | 'updated' | 'restored'; at: st
  * What to show on a card or row when Claude made the latest change in the last 24 hours. A change by
  * a person clears it. Comments and order don't count, because they don't change the issue itself.
  */
-const claudeMark = sql<ClaudeMark | null>`(
+export const claudeMark = sql<ClaudeMark | null>`(
   select case when a.access_token_id is not null and a.created_at > now() - interval '24 hours'
     then json_build_object('at', a.created_at, 'by', u.name, 'action', case
       when a.action = 'issue.created' then 'created'
@@ -51,7 +63,7 @@ const claudeMark = sql<ClaudeMark | null>`(
   from activity a join users u on u.id = a.actor_id
   where a.issue_id = ${issues.id} and a.action like 'issue.%' and a.action <> 'issue.reordered'
   order by a.created_at desc limit 1)`;
-const showMark = (mark: ClaudeMark | null) =>
+export const showMark = (mark: ClaudeMark | null) =>
   mark && { ...mark, at: new Date(mark.at).toISOString() };
 
 /** Everything the Issue screen shows, apart from its comments and history. */
@@ -64,12 +76,14 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
       assignee: { id: assignees.id, name: assignees.name },
       reporter: { id: users.id, name: users.name },
       parent: { number: parents.number, title: parents.title, type: parents.type },
+      sprint: { id: sprints.id, name: sprints.name, state: sprints.state },
     })
     .from(issues)
     .innerJoin(statuses, eq(statuses.id, issues.statusId))
     .innerJoin(users, eq(users.id, issues.reporterId))
     .leftJoin(assignees, eq(assignees.id, issues.assigneeId))
     .leftJoin(parents, eq(parents.id, issues.parentId))
+    .leftJoin(sprints, sql`${sprints.id} = ${sprintOf}`)
     .where(eq(issues.id, issueId));
   const { issue, parent } = found!;
   const labelRows = await tx
@@ -117,6 +131,7 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     assignee: found!.assignee,
     reporter: found!.reporter,
     parent: parent && { key: keyOf(parent.number), title: parent.title, type: parent.type },
+    sprint: found!.sprint,
     labels: labelRows.map((label) => label.name),
     children: children.map(({ number, claude, ...child }) => ({
       key: keyOf(number),
@@ -143,13 +158,23 @@ export async function getIssue(ctx: Ctx, key: string) {
   });
 }
 
-/** Finished issues leave the board after this long. Until sprints exist, nothing else clears it. */
+/** Without a sprint, finished issues leave the board after this long. */
 const doneFor = sql.raw(`interval '14 days'`);
 
 export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
   return withWorkspace(ctx, async (tx) => {
     const project = await findProject(tx, ctx, key);
     const here = and(eq(issues.projectId, project.id), isNull(issues.archivedAt));
+    const [sprint] = await summarise(
+      tx,
+      and(eq(sprints.projectId, project.id), eq(sprints.state, 'active')),
+    );
+    // An epic has no sprint, so it shows when one of its issues is in this one.
+    const shown = sprint
+      ? sql`(${sprintOf} = ${sprint.id} or (${issues.type} = 'epic' and exists (
+          select 1 from issues c where c.parent_id = ${issues.id} and c.sprint_id = ${sprint.id}
+            and c.archived_at is null)))`
+      : sql`(${statuses.category} <> 'done' or ${issues.completedAt} > now() - ${doneFor})`;
     const count = (from: SQL) => sql<number>`(select count(*)::int from ${from})`;
     const subtasks = sql`issues c join statuses s on s.id = c.status_id
       where c.parent_id = ${issues.id} and c.type = 'subtask' and c.archived_at is null`;
@@ -170,6 +195,7 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
         version: issues.version,
         assignee: { id: assignees.id, name: assignees.name },
         parent: { number: parents.number, title: parents.title },
+        sprintId: issues.sprintId,
         comments: count(sql`comments m where m.issue_id = ${issues.id} and m.deleted_at is null`),
         subtasks: {
           total: count(subtasks),
@@ -181,13 +207,7 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       .innerJoin(statuses, eq(statuses.id, issues.statusId))
       .leftJoin(assignees, eq(assignees.id, issues.assigneeId))
       .leftJoin(parents, eq(parents.id, issues.parentId))
-      .where(
-        and(
-          here,
-          sql`${issues.type} in ${types}`,
-          sql`(${statuses.category} <> 'done' or ${issues.completedAt} > now() - ${doneFor})`,
-        ),
-      )
+      .where(and(here, sql`${issues.type} in ${types}`, shown))
       .orderBy(asc(issues.rank));
     const hasIssues = rows.length > 0 || (await tx.$count(issues, here)) > 0;
 
@@ -202,6 +222,7 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
     }));
     return {
       hasIssues,
+      sprint: sprint ?? null,
       columns: columns.map((column) => ({
         ...column,
         issues: cards.filter((row) => row.statusId === column.id).map((row) => row.card),

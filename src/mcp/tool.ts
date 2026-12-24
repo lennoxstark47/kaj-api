@@ -5,7 +5,7 @@ import { AppError } from '../services/errors.js';
 import { whoMay, type Permission } from '../services/permissions.js';
 
 /** What a tool does to Kaj's data. It decides the hints, the scope it needs and the rate limit. */
-type Kind = 'read' | 'add' | 'overwrite';
+type Kind = 'read' | 'add' | 'overwrite' | 'advance';
 
 export type Tool = {
   name: string;
@@ -39,6 +39,13 @@ export const hints: Record<Kind, ToolAnnotations> = {
     readOnlyHint: false,
     destructiveHint: true,
     idempotentHint: true,
+    openWorldHint: false,
+  },
+  /** A step that can't be taken back, or repeated. */
+  advance: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
     openWorldHint: false,
   },
 };

@@ -18,6 +18,9 @@ beforeAll(async () => {
     const issue = { project: 'MED', type: 'task', title: 'A task', labels: ['orders'] };
     await world.manager.post(`${world.base}/issues`, issue).expect(201);
     await world.manager.post(`${world.base}/issues/MED-1/comments`, { body: 'Hello' }).expect(201);
+    const planned = { name: 'Sprint 1', endsOn: '2099-01-01' };
+    const sprint = await world.manager.post(`${world.base}/projects/MED/sprints`, planned);
+    await world.manager.post(`${world.base}/sprints/${sprint.body.id}/start`).expect(200);
     const token = await newAccessToken(world.manager, world);
     await asOwner(
       `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
@@ -45,6 +48,8 @@ const tenantTables = [
   'activity',
   'access_tokens',
   'request_keys',
+  'sprints',
+  'sprint_days',
 ];
 
 /** The database's own message. Drizzle wraps it. */
@@ -144,6 +149,7 @@ describe('row-level security', () => {
     ],
     ['parent_id', 'select id from issues where workspace_id = $1 limit 1', 'issues_parent_link'],
     ['project_id', 'select id from projects where workspace_id = $1 limit 1', 'issues_project'],
+    ['sprint_id', 'select id from sprints where workspace_id = $1 limit 1', 'issues_sprint_link'],
   ])("refuses an issue whose %s is another workspace's", async (column, find, rule) => {
     const [theirs] = await asOwner<{ id: string }>(find, [b.workspaceId]);
     const link = asOwner(`update issues set ${column} = $1 where workspace_id = $2`, [
@@ -162,6 +168,8 @@ describe('row-level security', () => {
     ['erase history', sql`delete from activity`],
     ['erase an issue', sql`delete from issues`],
     ['erase a comment', sql`delete from comments`],
+    ['erase a sprint', sql`delete from sprints`],
+    ['erase daily figures', sql`delete from sprint_days`],
     ['turn the policies off', sql`alter table projects disable row level security`],
   ])("the app's user can't %s", async (_what, query) => {
     expect(await failure(database().execute(query))).toMatch(/permission denied|must be owner/);

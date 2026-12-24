@@ -255,7 +255,7 @@ describe('the list of tools', () => {
 
   it('names a real permission for every tool, and gives the hints of the MCP document', () => {
     const known: string[] = [...workspacePermissionNames, ...projectPermissionNames];
-    const kinds: Record<string, string[]> = { read: [], add: [], overwrite: [] };
+    const kinds: Record<string, string[]> = { read: [], add: [], overwrite: [], advance: [] };
     for (const tool of tools) {
       expect(known, tool.name).toContain(tool.permission);
       kinds[tool.kind]!.push(tool.name);
@@ -270,8 +270,9 @@ describe('the list of tools', () => {
         'list_sprints',
         'list_activity',
       ],
-      add: ['create_project', 'create_issues', 'add_comment'],
+      add: ['create_project', 'create_issues', 'add_comment', 'create_sprint'],
       overwrite: ['update_issues', 'archive_issues'],
+      advance: ['start_sprint', 'complete_sprint'],
     });
   });
 

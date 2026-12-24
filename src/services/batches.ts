@@ -15,7 +15,7 @@ import {
   type IssueChanges,
   type NewIssue,
 } from './issues.js';
-import { findParentKey, findPerson, findProjectKey, findStatuses } from './names.js';
+import { findParentKey, findPerson, findProjectKey, findSprints, findStatuses } from './names.js';
 import { findProject, type FoundProject } from './projects.js';
 import { once } from './request-keys.js';
 import { shortIssues } from './search.js';
@@ -37,6 +37,8 @@ type NamedFields = {
   assignee?: string | null | undefined;
   /** A key or a title. Empty for none. */
   parent?: string | null | undefined;
+  /** A name, or "current". Empty for the backlog. */
+  sprint?: string | null | undefined;
 };
 export type NamedIssue = NamedFields & { title: string; labels?: string[] | undefined };
 export type NamedChanges = NamedFields & {
@@ -46,7 +48,7 @@ export type NamedChanges = NamedFields & {
 
 /** The same fields with ids, as the web app sends them. */
 async function withIds(tx: Tx, ctx: Ctx, project: FoundProject, fields: NamedFields) {
-  const { status, assignee, parent, ...rest } = fields;
+  const { status, assignee, parent, sprint, ...rest } = fields;
   const result: IssueChanges = {};
   for (const [name, value] of Object.entries(rest)) {
     if (value !== undefined) Object.assign(result, { [name]: value });
@@ -58,6 +60,12 @@ async function withIds(tx: Tx, ctx: Ctx, project: FoundProject, fields: NamedFie
   }
   if (parent !== undefined) {
     result.parent = parent === null ? null : await findParentKey(tx, project, 'parent', parent);
+  }
+  if (sprint !== undefined) {
+    result.sprintId =
+      sprint === null || sprint.trim().toLowerCase() === 'backlog'
+        ? null
+        : (await findSprints(tx, project, 'sprint', sprint))[0]!.id;
   }
   return result;
 }
