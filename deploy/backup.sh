@@ -1,6 +1,6 @@
 #!/bin/sh
 # Saves the whole database to one file, checks the file can be read, and removes old ones.
-# Usage: ./backup.sh        Settings: BACKUP_DIR (/var/backups/kaj), KEEP_DAYS (14)
+# For production. Usage: ./backup.sh        Settings: BACKUP_DIR (/var/backups/kaj), KEEP_DAYS (14)
 set -eu
 umask 077
 cd "$(dirname "$0")"

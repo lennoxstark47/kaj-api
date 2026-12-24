@@ -1,0 +1,4 @@
+# Development uses the PostgreSQL container that already runs on this server. DEPLOY.md connects it
+# to this network under the name "db". Kaj's two database users exist there already.
+networks:
+  database: { external: true, name: kaj-dev-db }

@@ -1,35 +1,49 @@
 #!/bin/sh
-# Writes deploy/.env with new random secrets. Prints none of them, and never replaces a file.
+# Writes the settings, with new random secrets. Prints none of them, and never replaces a file.
+#   ./make-env.sh prod           in the production copy
+#   ./make-env.sh nginx          in the production copy
+#   ./make-env.sh dev            in the development copy
 set -eu
 cd "$(dirname "$0")"
-
-if [ -e .env ]; then
-  echo "deploy/.env already exists, so nothing was changed. Its passwords belong to the database."
-  exit 1
-fi
-if [ $# -ne 3 ]; then
-  echo "Usage: ./make-env.sh WEB_ADDRESS SERVER_DOMAIN EMAIL"
-  echo "Such as: ./make-env.sh https://kaj.example.com kaj-api.example.com admin@example.com"
-  exit 1
-fi
-case $1 in
-  https://*/*) echo "Give the web address without a path or a slash at the end." && exit 1 ;;
-  https://?*) ;;
-  *) echo "The web address must start with https://" && exit 1 ;;
-esac
-case $2 in
-  */* | *:*) echo "Give the server's domain name alone, without https://" && exit 1 ;;
-esac
-
 umask 077
 secret() { openssl rand -hex 32; }
-cat > .env.new <<END
+usage() { echo "Usage: ./make-env.sh prod | nginx | dev" && exit 1; }
+
+what=${1:-}
+case $what in
+  prod) url=https://www.kaaj.space ;;
+  dev) url=https://dev.kaaj.space ;;
+  nginx) ;;
+  *) usage ;;
+esac
+
+file=.env
+[ "$what" != nginx ] || file=nginx/.env
+if [ -e "$file" ]; then
+  echo "deploy/$file already exists, so nothing was changed."
+  exit 1
+fi
+
+if [ "$what" = nginx ]; then
+  cat > "$file.new" <<END
+# Each CloudFront distribution sends its own secret in the X-Origin-Secret header.
+KAJ_PROD_ORIGIN_SECRET=$(secret)
+KAJ_DEV_ORIGIN_SECRET=$(secret)
+END
+  mv "$file.new" "$file"
+  echo "Wrote deploy/$file. Only this user can read it."
+  exit 0
+fi
+
+cat > "$file.new" <<END
+# Which environment this copy of the repository runs. Don't change these.
+KAJ_ENV=$what
+COMPOSE_PROJECT_NAME=kaj-$what
+COMPOSE_FILE=compose.yml:compose.$what.yml
+
 # Address of the web app on CloudFront, as people type it. No slash at the end.
-KAJ_URL=$1
-# Domain name of this server. CloudFront sends /api and /mcp here.
-API_DOMAIN=$2
-# Let's Encrypt writes here if the certificate has a problem.
-ACME_EMAIL=$3
+KAJ_URL=$url
+KAJ_SECRET=$(secret)
 
 # Email, for forgotten passwords and invitations. Leave both empty to go without: admins then
 # copy invitation links, and nobody can reset a forgotten password.
@@ -38,14 +52,24 @@ ACME_EMAIL=$3
 SMTP_URL=
 MAIL_FROM=
 
-# CloudFront must send this in the X-Origin-Secret header.
-ORIGIN_SECRET=$(secret)
-
+END
+if [ "$what" = prod ]; then
+  cat >> "$file.new" <<END
 # Made once. The database keeps these passwords, so don't edit them here alone.
-KAJ_SECRET=$(secret)
+DB_NAME=kaj
 DB_SUPERUSER_PASSWORD=$(secret)
 DB_OWNER_PASSWORD=$(secret)
 DB_APP_PASSWORD=$(secret)
 END
-mv .env.new .env
-echo "Wrote deploy/.env. Only this user can read it."
+else
+  cat >> "$file.new" <<END
+# The development database that already exists. Fill in the passwords of its users kaj_owner and
+# kaj_app. Replace special characters with their % codes, and put quotes around: '...'
+DB_NAME=dev
+DB_OWNER_PASSWORD=
+DB_APP_PASSWORD=
+END
+fi
+mv "$file.new" "$file"
+echo "Wrote deploy/$file. Only this user can read it."
+[ "$what" != dev ] || echo "Next: fill in the two database passwords in it."

@@ -1,0 +1,25 @@
+# One nginx for both environments. Apache on the server handles HTTPS and passes both names here.
+# Run it from the production copy of the repository. See ../DEPLOY.md.
+name: kaj-nginx
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    # Only programs on this server can use the port.
+    ports: ['127.0.0.1:4100:8080']
+    environment:
+      KAJ_PROD_ORIGIN_SECRET: ${KAJ_PROD_ORIGIN_SECRET:?run make-env.sh first}
+      KAJ_DEV_ORIGIN_SECRET: ${KAJ_DEV_ORIGIN_SECRET:?run make-env.sh first}
+      # Fill in only these in the template, and leave nginx's own $names alone.
+      NGINX_ENVSUBST_FILTER: ^KAJ_
+    volumes: ['./templates:/etc/nginx/templates:ro']
+    networks: [prod-web, dev-web]
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '5' }
+
+# Each API shares a network with nginx only, so production and development can't reach each other.
+networks:
+  prod-web: { name: kaj-prod-web }
+  dev-web: { name: kaj-dev-web }

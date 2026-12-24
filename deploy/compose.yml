@@ -1,50 +1,25 @@
-# Kaj's server in production: PostgreSQL, the API, and Caddy for HTTPS. The web app is not here.
-# It is on S3 behind CloudFront, which passes /api and /mcp to this server. See DEPLOY.md.
-name: kaj
-
+# Kaj's API, the same for production and development. The .env file in this folder says which one
+# this is, and adds compose.prod.yml or compose.dev.yml. nginx/ is in front. See DEPLOY.md.
 x-logging: &logging
   driver: json-file
   options: { max-size: 10m, max-file: '5' }
 
 services:
-  db:
-    image: postgres:17-bookworm
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: kaj
-      POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?run make-env.sh first}
-      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
-    volumes: ['db-data:/var/lib/postgresql/data']
-    # No ports: only the containers on this network can reach the database.
-    networks: [inside]
-    shm_size: 256m
-    stop_grace_period: 1m
-    healthcheck:
-      # Over TCP, because the temporary server that prepares a new database only uses a socket.
-      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'kaj']
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    logging: *logging
-
-  # Runs once and stops: creates the two database users, then runs the migrations. Safe to repeat.
-  # Also runs the kaj commands, because only this one may have the owner's password.
+  # Runs once and stops: prepares the database. Safe to repeat. Also runs the kaj commands,
+  # because only this one may have the owner's password.
   setup:
-    image: kaj-api
+    image: kaj-api:${KAJ_ENV:?run make-env.sh first}
     build: ..
-    command: ['sh', '-c', 'node dist/db/bootstrap.js && node dist/cli.js migrate']
+    command: ['node', 'dist/cli.js', 'migrate']
     environment:
-      DATABASE_SUPERUSER_URL: postgresql://postgres:${DB_SUPERUSER_PASSWORD}@db:5432/kaj
-      DATABASE_ADMIN_URL: postgresql://kaj_owner:${DB_OWNER_PASSWORD:?run make-env.sh first}@db:5432/kaj
-      DATABASE_URL: postgresql://kaj_app:${DB_APP_PASSWORD:?run make-env.sh first}@db:5432/kaj
+      DATABASE_ADMIN_URL: postgresql://kaj_owner:${DB_OWNER_PASSWORD:?missing in .env}@db:5432/${DB_NAME:?run make-env.sh first}
+      DATABASE_URL: postgresql://kaj_app:${DB_APP_PASSWORD:?missing in .env}@db:5432/${DB_NAME}
     healthcheck: { disable: true }
-    networks: [inside]
-    depends_on:
-      db: { condition: service_healthy }
+    networks: [database]
     logging: *logging
 
   api:
-    image: kaj-api
+    image: kaj-api:${KAJ_ENV}
     # Built by setup. Never look for it on the internet.
     pull_policy: never
     restart: unless-stopped
@@ -54,43 +29,21 @@ services:
     security_opt: ['no-new-privileges:true']
     environment:
       KAJ_MODE: self_hosted
-      KAJ_URL: ${KAJ_URL:?set the address of the web app}
+      KAJ_URL: ${KAJ_URL:?run make-env.sh first}
       KAJ_SECRET: ${KAJ_SECRET:?run make-env.sh first}
-      DATABASE_URL: postgresql://kaj_app:${DB_APP_PASSWORD}@db:5432/kaj
+      DATABASE_URL: postgresql://kaj_app:${DB_APP_PASSWORD}@db:5432/${DB_NAME}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
-      # Caddy is the one proxy in front. It passes on the visitor's address from CloudFront.
-      TRUST_PROXY: '1'
-    # "outside" is for sending email and for Caddy.
-    networks: [inside, outside]
+      # Two in front: nginx, and Apache on the server. Before them comes the visitor's address.
+      TRUST_PROXY: '2'
+    # No port on the server: nginx reaches it as prod-api or dev-api. "web" is also for sending email.
+    networks:
+      database:
+      web: { aliases: ['${KAJ_ENV}-api'] }
     depends_on:
-      db: { condition: service_healthy }
       setup: { condition: service_completed_successfully }
     logging: *logging
 
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    ports: ['80:80', '443:443']
-    environment:
-      API_DOMAIN: ${API_DOMAIN:?set the domain name of this server}
-      ACME_EMAIL: ${ACME_EMAIL:?set an email address for the certificate}
-      ORIGIN_SECRET: ${ORIGIN_SECRET:?run make-env.sh first}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # Holds the certificate. Losing it often can hit Let's Encrypt's limits.
-      - caddy-data:/data
-      - caddy-config:/config
-    networks: [outside]
-    depends_on:
-      api: { condition: service_healthy }
-    logging: *logging
-
 networks:
-  inside: { internal: true }
-  outside: {}
-
-volumes:
-  db-data:
-  caddy-data:
-  caddy-config:
+  # Made by nginx/compose.yml, so start that first.
+  web: { external: true, name: 'kaj-${KAJ_ENV}-web' }

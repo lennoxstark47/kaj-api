@@ -1,0 +1,40 @@
+# Production has its own PostgreSQL, which nothing outside these containers can reach.
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?run make-env.sh first}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
+    volumes: ['db-data:/var/lib/postgresql/data']
+    networks: [database]
+    shm_size: 256m
+    stop_grace_period: 1m
+    healthcheck:
+      # Over TCP, because the temporary server that prepares a new database only uses a socket.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '5' }
+
+  setup:
+    # Creates Kaj's two database users first.
+    command: ['sh', '-c', 'node dist/db/bootstrap.js && node dist/cli.js migrate']
+    environment:
+      DATABASE_SUPERUSER_URL: postgresql://postgres:${DB_SUPERUSER_PASSWORD}@db:5432/${DB_NAME}
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    depends_on:
+      db: { condition: service_healthy }
+
+networks:
+  database: { internal: true }
+
+volumes:
+  db-data:
