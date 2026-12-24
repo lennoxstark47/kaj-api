@@ -1,0 +1,253 @@
+import { and, asc, desc, eq, isNull, notInArray, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
+import type { z } from 'zod';
+import type { issueActivityQuery, IssueType } from '../contract/index.js';
+import { withWorkspace, type Tx } from '../db/client.js';
+import { activity, comments, issueLabels, issues, labels, statuses, users } from '../db/schema.js';
+import type { Ctx } from './context.js';
+import { notFound } from './errors.js';
+import { permissionsInProject } from './permissions.js';
+import { findProject, type FoundProject } from './projects.js';
+
+export type IssueRow = typeof issues.$inferSelect;
+
+/** The project key and number in "MED-42", or nothing if it isn't an issue key. */
+export function readKey(key: string) {
+  const match = /^([A-Z][A-Z0-9]{1,9})-([1-9]\d{0,8})$/.exec(key.trim().toUpperCase());
+  return match ? { project: match[1]!, number: Number(match[2]) } : undefined;
+}
+
+/** The issue and its project, or "not found" if you can't know it exists. */
+export async function findIssue(tx: Tx, ctx: Ctx, key: string, options: { lock?: boolean } = {}) {
+  const wanted = readKey(key);
+  if (!wanted) throw notFound('This issue');
+  const project = await findProject(tx, ctx, wanted.project, { ...options, what: 'This issue' });
+  const [issue] = await tx
+    .select()
+    .from(issues)
+    .where(and(eq(issues.projectId, project.id), eq(issues.number, wanted.number)));
+  if (!issue) throw notFound('This issue');
+  return { project, issue };
+}
+
+const status = { id: statuses.id, name: statuses.name, category: statuses.category };
+const assignees = alias(users, 'assignees');
+const parents = alias(issues, 'parents');
+
+/** Everything the Issue screen shows, apart from its comments and history. */
+export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, issueId: string) {
+  const keyOf = (number: number) => `${project.key}-${number}`;
+  const [found] = await tx
+    .select({
+      issue: issues,
+      status,
+      assignee: { id: assignees.id, name: assignees.name },
+      reporter: { id: users.id, name: users.name },
+      parent: { number: parents.number, title: parents.title, type: parents.type },
+    })
+    .from(issues)
+    .innerJoin(statuses, eq(statuses.id, issues.statusId))
+    .innerJoin(users, eq(users.id, issues.reporterId))
+    .leftJoin(assignees, eq(assignees.id, issues.assigneeId))
+    .leftJoin(parents, eq(parents.id, issues.parentId))
+    .where(eq(issues.id, issueId));
+  const { issue, parent } = found!;
+  const labelRows = await tx
+    .select({ name: labels.name })
+    .from(issueLabels)
+    .innerJoin(labels, eq(labels.id, issueLabels.labelId))
+    .where(eq(issueLabels.issueId, issueId))
+    .orderBy(asc(sql`lower(${labels.name})`));
+  const children = await tx
+    .select({
+      number: issues.number,
+      type: issues.type,
+      title: issues.title,
+      status,
+      assignee: { id: assignees.id, name: assignees.name },
+    })
+    .from(issues)
+    .innerJoin(statuses, eq(statuses.id, issues.statusId))
+    .leftJoin(assignees, eq(assignees.id, issues.assigneeId))
+    .where(and(eq(issues.parentId, issueId), isNull(issues.archivedAt)))
+    .orderBy(asc(issues.number));
+  const [last] = await tx
+    .select({
+      at: activity.createdAt,
+      by: { id: users.id, name: users.name },
+      accessTokenId: activity.accessTokenId,
+    })
+    .from(activity)
+    .innerJoin(users, eq(users.id, activity.actorId))
+    .where(eq(activity.issueId, issueId))
+    .orderBy(desc(activity.createdAt))
+    .limit(1);
+  return {
+    id: issue.id,
+    key: keyOf(issue.number),
+    project: { key: project.key, name: project.name },
+    type: issue.type,
+    title: issue.title,
+    description: issue.description,
+    status: found!.status,
+    priority: issue.priority,
+    points: issue.points,
+    dueOn: issue.dueOn,
+    assignee: found!.assignee,
+    reporter: found!.reporter,
+    parent: parent && { key: keyOf(parent.number), title: parent.title, type: parent.type },
+    labels: labelRows.map((label) => label.name),
+    children: children.map(({ number, ...child }) => ({ key: keyOf(number), ...child })),
+    version: issue.version,
+    archived: issue.archivedAt !== null,
+    createdAt: issue.createdAt.toISOString(),
+    completedAt: issue.completedAt?.toISOString() ?? null,
+    lastChange: {
+      at: last!.at.toISOString(),
+      by: last!.by,
+      throughClaude: last!.accessTokenId !== null,
+    },
+    permissions: permissionsInProject(ctx, project),
+  };
+}
+
+export async function getIssue(ctx: Ctx, key: string) {
+  return withWorkspace(ctx, async (tx) => {
+    const { project, issue } = await findIssue(tx, ctx, key);
+    return describeIssue(tx, ctx, project, issue.id);
+  });
+}
+
+/** Finished issues leave the board after this long. Until sprints exist, nothing else clears it. */
+const doneFor = sql.raw(`interval '14 days'`);
+
+export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
+  return withWorkspace(ctx, async (tx) => {
+    const project = await findProject(tx, ctx, key);
+    const here = and(eq(issues.projectId, project.id), isNull(issues.archivedAt));
+    const count = (from: SQL) => sql<number>`(select count(*)::int from ${from})`;
+    const subtasks = sql`issues c join statuses s on s.id = c.status_id
+      where c.parent_id = ${issues.id} and c.type = 'subtask' and c.archived_at is null`;
+    const columns = await tx
+      .select(status)
+      .from(statuses)
+      .where(eq(statuses.projectId, project.id))
+      .orderBy(asc(statuses.position));
+    const rows = await tx
+      .select({
+        statusId: issues.statusId,
+        number: issues.number,
+        type: issues.type,
+        title: issues.title,
+        priority: issues.priority,
+        points: issues.points,
+        dueOn: issues.dueOn,
+        version: issues.version,
+        assignee: { id: assignees.id, name: assignees.name },
+        parent: { number: parents.number, title: parents.title },
+        comments: count(sql`comments m where m.issue_id = ${issues.id} and m.deleted_at is null`),
+        subtasks: {
+          total: count(subtasks),
+          done: count(sql`${subtasks} and s.category = 'done'`),
+        },
+      })
+      .from(issues)
+      .innerJoin(statuses, eq(statuses.id, issues.statusId))
+      .leftJoin(assignees, eq(assignees.id, issues.assigneeId))
+      .leftJoin(parents, eq(parents.id, issues.parentId))
+      .where(
+        and(
+          here,
+          sql`${issues.type} in ${types}`,
+          sql`(${statuses.category} <> 'done' or ${issues.completedAt} > now() - ${doneFor})`,
+        ),
+      )
+      .orderBy(asc(issues.rank));
+    const hasIssues = rows.length > 0 || (await tx.$count(issues, here)) > 0;
+
+    const cards = rows.map(({ statusId, number, parent, ...card }) => ({
+      statusId,
+      card: {
+        ...card,
+        key: `${project.key}-${number}`,
+        parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
+      },
+    }));
+    return {
+      hasIssues,
+      columns: columns.map((column) => ({
+        ...column,
+        issues: cards.filter((row) => row.statusId === column.id).map((row) => row.card),
+      })),
+    };
+  });
+}
+
+export function showComment(
+  ctx: Ctx,
+  comment: typeof comments.$inferSelect,
+  by: { id: string; name: string },
+) {
+  return {
+    kind: 'comment' as const,
+    id: comment.id,
+    at: comment.createdAt.toISOString(),
+    by,
+    throughClaude: comment.accessTokenId !== null,
+    body: comment.body,
+    editedAt: comment.editedAt?.toISOString() ?? null,
+    own: comment.authorId === ctx.userId,
+  };
+}
+
+export async function getIssueActivity(
+  ctx: Ctx,
+  key: string,
+  { show, limit }: z.infer<typeof issueActivityQuery>,
+) {
+  return withWorkspace(ctx, async (tx) => {
+    const { issue } = await findIssue(tx, ctx, key);
+    const person = { id: users.id, name: users.name };
+    const written =
+      show === 'history'
+        ? []
+        : await tx
+            .select({ comment: comments, by: person })
+            .from(comments)
+            .innerJoin(users, eq(users.id, comments.authorId))
+            .where(and(eq(comments.issueId, issue.id), isNull(comments.deletedAt)))
+            .orderBy(desc(comments.createdAt), desc(comments.id))
+            .limit(limit + 1);
+    const changes =
+      show === 'comments'
+        ? []
+        : await tx
+            .select({ change: activity, by: person })
+            .from(activity)
+            .innerJoin(users, eq(users.id, activity.actorId))
+            .where(
+              and(
+                eq(activity.issueId, issue.id),
+                // The comment itself shows these.
+                notInArray(activity.action, ['comment.added', 'comment.edited']),
+              ),
+            )
+            .orderBy(desc(activity.createdAt), desc(activity.id))
+            .limit(limit + 1);
+    const entries = [
+      ...written.map(({ comment, by }) => showComment(ctx, comment, by)),
+      ...changes.map(({ change, by }) => ({
+        kind: 'change' as const,
+        id: change.id,
+        at: change.createdAt.toISOString(),
+        by,
+        throughClaude: change.accessTokenId !== null,
+        action: change.action,
+        field: change.field,
+        oldValue: change.oldValue,
+        newValue: change.newValue,
+      })),
+    ].sort((a, b) => b.at.localeCompare(a.at));
+    return { entries: entries.slice(0, limit), more: entries.length > limit };
+  });
+}

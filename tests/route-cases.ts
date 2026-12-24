@@ -25,6 +25,8 @@ const everyone = (status: number) => ({
 });
 const adminsOnly = (status: number) => ({ ...everyone(403), admin: status });
 const projectMembers = (status: number) => ({ ...everyone(status), member: 404 });
+/** Developers and project managers, as "Create, change and archive issues" says. */
+const issueWriters = (status: number) => ({ ...projectMembers(status), viewer: 403 });
 const projectManagers = (status: number) => ({
   admin: status,
   member: 404,
@@ -38,6 +40,20 @@ async function newMember(world: World): Promise<Person> {
   const person = await createPerson('Extra Person');
   await addToWorkspace(world.workspaceId, person, 'member');
   return person;
+}
+
+async function newIssue(world: World, fields: object = {}) {
+  const { body } = await world.developer
+    .post(`${world.base}/issues`, { project: 'MED', type: 'task', title: 'A task', ...fields })
+    .expect(201);
+  return body as { key: string; version: number; status: { id: string } };
+}
+async function newComment(world: World) {
+  const { key } = await newIssue(world);
+  const { body } = await world.developer
+    .post(`${world.base}/issues/${key}/comments`, { body: 'From the developer' })
+    .expect(201);
+  return `${world.base}/comments/${(body as { id: string }).id}`;
 }
 
 export const publicRoutes = [
@@ -126,5 +142,70 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       return { path };
     },
     expect: projectManagers(204),
+  },
+  'GET /projects/:key/board': {
+    request: (w) => ({ path: `${w.base}/projects/MED/board` }),
+    expect: projectMembers(200),
+  },
+  'POST /issues': {
+    request: (w) => ({
+      path: `${w.base}/issues`,
+      body: { project: 'MED', type: 'story', title: 'New' },
+    }),
+    expect: issueWriters(201),
+  },
+  'GET /issues/:key': {
+    request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}` }),
+    expect: projectMembers(200),
+  },
+  'PATCH /issues/:key': {
+    request: async (w) => {
+      const { key, version } = await newIssue(w);
+      return { path: `${w.base}/issues/${key}`, body: { version, title: 'Changed' } };
+    },
+    expect: issueWriters(200),
+  },
+  'POST /issues/:key/move': {
+    request: async (w) => {
+      const first = await newIssue(w);
+      const { key, version, status } = await newIssue(w);
+      return {
+        path: `${w.base}/issues/${key}/move`,
+        body: { version, statusId: status.id, before: first.key },
+      };
+    },
+    expect: issueWriters(200),
+  },
+  'POST /issues/:key/archive': {
+    request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}/archive` }),
+    expect: issueWriters(200),
+  },
+  'POST /issues/:key/restore': {
+    request: async (w) => {
+      const path = `${w.base}/issues/${(await newIssue(w)).key}`;
+      await w.developer.post(`${path}/archive`).expect(200);
+      return { path: `${path}/restore` };
+    },
+    expect: issueWriters(200),
+  },
+  'GET /issues/:key/activity': {
+    request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}/activity` }),
+    expect: projectMembers(200),
+  },
+  'POST /issues/:key/comments': {
+    request: async (w) => ({
+      path: `${w.base}/issues/${(await newIssue(w)).key}/comments`,
+      body: { body: 'Looks good' },
+    }),
+    expect: projectMembers(201),
+  },
+  // The developer wrote these. Nobody else may touch them, not even an admin.
+  'PATCH /comments/:id': {
+    request: async (w) => ({ path: await newComment(w), body: { body: 'Edited' } }),
+    expect: { ...everyone(403), member: 404, developer: 200 },
+  },
+  'DELETE /comments/:id': {
+    request: async (w) => ({ path: await newComment(w) }),
+    expect: { ...everyone(403), member: 404, developer: 204 },
   },
 };

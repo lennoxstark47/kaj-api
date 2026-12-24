@@ -15,6 +15,13 @@
       "when": 1798098757681,
       "tag": "0001_identity_functions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798118933772,
+      "tag": "0002_issues",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,77 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { workspaceRoutes } from '../route-cases.js';
+import { asOwner, createWorld, nobody, type Person, type World } from './world.js';
+
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
+export const call = (person: Person, name: string, request: { path: string; body?: object }) => {
+  const method = name.split(' ')[0]!.toLowerCase() as Method;
+  return person[method](request.path, request.body);
+};
+
+/** Everything in a workspace, to prove that a refused request changed nothing. */
+const contents = (world: World) =>
+  asOwner(
+    `select 'm' as t, md5(string_agg(m::text, '|' order by id)) as h from memberships m where workspace_id = $1
+     union all select 'i', md5(string_agg(i::text, '|' order by id)) from invitations i where workspace_id = $1
+     union all select 'p', md5(string_agg(p::text, '|' order by id)) from projects p where workspace_id = $1
+     union all select 'pm', md5(string_agg(x::text, '|' order by id)) from project_members x where workspace_id = $1
+     union all select 'n', md5(string_agg(n::text, '|' order by id)) from issues n where workspace_id = $1
+     union all select 'l', md5(string_agg(l::text, '|' order by id)) from labels l where workspace_id = $1
+     union all select 'il', md5(string_agg(x::text, '|' order by id)) from issue_labels x where workspace_id = $1
+     union all select 'c', md5(string_agg(c::text, '|' order by id)) from comments c where workspace_id = $1
+     union all select 'a', md5(string_agg(a::text, '|' order by id)) from activity a where workspace_id = $1`,
+    [world.workspaceId],
+  );
+
+/**
+ * Calls routes from the wrong workspace and as every role. The list is dealt out over several test
+ * files, which run at the same time. Each file names its part, and tests/routes.test.ts counts them.
+ */
+export const parts = 3;
+export function checkRoutes(part: number) {
+  const mine = Object.entries(workspaceRoutes).filter((_, index) => index % parts === part - 1);
+  describe.each(mine)('%s', (name, routeCase) => {
+    let world: World;
+    let other: World;
+    beforeAll(async () => {
+      [world, other] = await Promise.all([createWorld(), createWorld()]);
+    });
+
+    it('needs a sign-in', async () => {
+      const response = await call(nobody(), name, await routeCase.request(world));
+      expect(response.status).toBe(401);
+    });
+
+    it('looks missing from another workspace, to every role, and changes nothing', async () => {
+      const request = await routeCase.request(world);
+      const before = await contents(world);
+      for (const role of ['admin', 'manager', 'developer', 'viewer', 'member'] as const) {
+        const response = await call(other[role], name, request);
+        expect(response.status, role).toBe(404);
+        expect(JSON.stringify(response.body)).not.toContain(world.slug);
+      }
+      expect(await contents(world)).toEqual(before);
+    });
+
+    it("can't reach another workspace's rows through your own address", async () => {
+      // The same ids, sent to the workspace where this person is an admin.
+      const request = await routeCase.request(world);
+      if (!/:id|^\w+ \/issues\/:key/.test(name)) return;
+      const before = await contents(world);
+      const response = await call(other.admin, name, {
+        ...request,
+        path: request.path.replace(world.slug, other.slug),
+      });
+      expect(response.status).toBe(404);
+      expect(await contents(world)).toEqual(before);
+    });
+
+    it.each(Object.entries(routeCase.expect))('answers %s with %i', async (role, status) => {
+      const request = await routeCase.request(world);
+      const before = await contents(world);
+      const response = await call(world[role as keyof typeof routeCase.expect], name, request);
+      expect(response.status, response.text).toBe(status);
+      if (status >= 400) expect(await contents(world)).toEqual(before);
+    });
+  });
+}

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
 import * as auth from '../services/auth.js';
+import * as comments from '../services/comments.js';
+import * as issueViews from '../services/issue-views.js';
+import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
@@ -243,5 +246,119 @@ export const routes: Route[] = [
     'project.members',
     { summary: 'Remove someone from a project', params: keyAndIdParams },
     ({ params }, ctx) => projectMembers.removeProjectMember(ctx, params.key, params.id),
+  ),
+
+  // Issues
+  workspaceRoute(
+    'get',
+    '/projects/:key/board',
+    'project.view',
+    {
+      summary: 'Open issues by status, with those finished in the last 14 days',
+      params: keyParam,
+      query: c.boardQuery,
+      response: c.board,
+    },
+    ({ params, query }, ctx) => issueViews.getBoard(ctx, params.key, query.types),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues',
+    'issue.write',
+    { summary: 'Create an issue', body: c.createIssueBody, response: c.issue, status: 201 },
+    ({ body }, ctx) => issues.createIssue(ctx, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/issues/:key',
+    'project.view',
+    { summary: 'Read an issue', params: keyParam, response: c.issue },
+    ({ params }, ctx) => issueViews.getIssue(ctx, params.key),
+  ),
+  workspaceRoute(
+    'patch',
+    '/issues/:key',
+    'issue.write',
+    {
+      summary: 'Change an issue. 409 with the current issue if the version is old',
+      params: keyParam,
+      body: c.updateIssueBody,
+      response: c.issue,
+    },
+    ({ params, body }, ctx) => issues.updateIssue(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/move',
+    'issue.write',
+    {
+      summary: 'Change status and order in one step',
+      params: keyParam,
+      body: c.moveIssueBody,
+      response: c.issue,
+    },
+    ({ params, body }, ctx) => issues.moveIssue(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/archive',
+    'issue.write',
+    { summary: 'Archive an issue and its subtasks', params: keyParam, response: c.issue },
+    ({ params }, ctx) => issues.archiveIssue(ctx, params.key),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/restore',
+    'issue.write',
+    {
+      summary: 'Restore an issue and the subtasks archived with it',
+      params: keyParam,
+      response: c.issue,
+    },
+    ({ params }, ctx) => issues.restoreIssue(ctx, params.key),
+  ),
+  workspaceRoute(
+    'get',
+    '/issues/:key/activity',
+    'project.view',
+    {
+      summary: 'Comments and history, newest first',
+      params: keyParam,
+      query: c.issueActivityQuery,
+      response: c.issueActivity,
+    },
+    ({ params, query }, ctx) => issueViews.getIssueActivity(ctx, params.key, query),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/comments',
+    'comment.create',
+    {
+      summary: 'Comment on an issue',
+      params: keyParam,
+      body: c.commentBody,
+      response: c.comment,
+      status: 201,
+    },
+    ({ params, body }, ctx) => comments.addComment(ctx, params.key, body.body),
+  ),
+  workspaceRoute(
+    'patch',
+    '/comments/:id',
+    'comment.create',
+    {
+      summary: 'Edit your own comment',
+      params: idParam,
+      body: c.commentBody,
+      response: c.comment,
+    },
+    ({ params, body }, ctx) => comments.editComment(ctx, params.id, body.body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/comments/:id',
+    'comment.create',
+    { summary: 'Delete your own comment', params: idParam },
+    ({ params }, ctx) => comments.deleteComment(ctx, params.id),
   ),
 ];

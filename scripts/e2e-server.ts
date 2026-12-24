@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { generateNKeysBetween } from 'fractional-indexing';
+import pg from 'pg';
 import { freePort, startPostgres } from './postgres.js';
 
 // For the web app's browser tests: a new database with sample data and the real server.
@@ -40,9 +43,50 @@ for (const name of ['North', 'South']) {
   };
   await createWorkspace(db.owner, { slug, name, admin });
 }
+await addFullBoard();
 await disconnect();
 const server = await startServer();
 console.log(`Test server on port ${process.env.PORT}`);
+
+/** A customer with 500 open issues, for the test of a full board. Written straight to the database: one at a time through the services would take longer than all the other tests. */
+async function addFullBoard() {
+  const { createProject } = await import('../src/services/projects.js');
+  const { workspaceId, userId } = await createWorkspace(db.owner, {
+    slug: 'east',
+    name: 'East',
+    admin: { email: 'east@example.com', name: 'East Admin', password: 'sample password' },
+  });
+  const project = await createProject(
+    {
+      workspaceId,
+      workspaceSlug: 'east',
+      userId,
+      workspaceRole: 'admin',
+      accessTokenId: null,
+      requestId: randomUUID(),
+    },
+    { name: 'Big board', key: 'BIG' },
+  );
+  const owner = new pg.Client({ connectionString: db.owner });
+  await owner.connect();
+  await owner.query(
+    `with made as (
+       insert into issues (workspace_id, project_id, number, type, title, status_id, reporter_id, rank)
+       select $1, $2, n, 'task', 'Issue ' || n, ($3::uuid[])[n % 3 + 1], $4, rank
+       from unnest($5::text[]) with ordinality as t (rank, n) returning id)
+     insert into activity (workspace_id, project_id, issue_id, actor_id, request_id, action)
+     select $1, $2, id, $4, gen_random_uuid(), 'issue.created' from made`,
+    [
+      workspaceId,
+      project.id,
+      project.statuses.slice(0, 3).map((status) => status.id),
+      userId,
+      generateNKeysBetween(null, null, 500),
+    ],
+  );
+  await owner.query('update projects set next_issue_number = 501 where id = $1', [project.id]);
+  await owner.end();
+}
 
 let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

@@ -11,6 +11,10 @@ const tablePrivileges: Record<string, string> = {
   projects: 'select, insert, update',
   project_members: 'select, insert, update, delete',
   statuses: 'select, insert, update, delete',
+  labels: 'select, insert',
+  issues: 'select, insert, update',
+  issue_labels: 'select, insert, delete',
+  comments: 'select, insert, update',
   activity: 'select, insert',
 };
 

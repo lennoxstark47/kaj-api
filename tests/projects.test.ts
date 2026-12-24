@@ -54,6 +54,8 @@ describe('projects', () => {
     expect(await keys('viewer')).toEqual(['MED']);
     expect(await keys('admin')).toEqual(['MED']);
     expect(await keys('member')).toEqual([]);
+    const { body } = await own.viewer.get(`${own.base}/projects`);
+    expect(body[0].permissions).toEqual(['project.view', 'comment.create']);
   });
 
   it('tell someone outside nothing: a hidden project and a missing one look the same', async () => {

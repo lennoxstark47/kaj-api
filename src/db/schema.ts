@@ -2,6 +2,8 @@ import { sql, type SQL } from 'drizzle-orm';
 import {
   boolean,
   check,
+  customType,
+  date,
   foreignKey,
   index,
   integer,
@@ -24,6 +26,8 @@ const id = () => uuid('id').primaryKey().defaultRandom();
 const at = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => at('created_at').notNull().defaultNow();
 const workspaceId = () => uuid('workspace_id').notNull();
+/** Compared byte by byte, whatever language the database is set to. Ranks depend on this. */
+const byteText = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
 
 // The settings end with the transaction and are then an empty string, so '' must mean "not set".
 const currentWorkspace = sql`nullif(current_setting('app.workspace_id', true), '')::uuid`;
@@ -241,6 +245,154 @@ export const statuses = pgTable(
   ],
 );
 
+export const labels = pgTable(
+  'labels',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+  },
+  (t) => [
+    unique('labels_workspace_id').on(t.workspaceId, t.id),
+    uniqueIndex('labels_project_name').on(t.projectId, sql`lower(${t.name})`),
+    foreignKey({
+      name: 'labels_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** sprint_id joins in phase 4 and estimate_minutes in phase 5. */
+export const issues = pgTable(
+  'issues',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    number: integer('number').notNull(),
+    type: text('type', { enum: ['epic', 'story', 'task', 'bug', 'subtask'] }).notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    statusId: uuid('status_id').notNull(),
+    priority: text('priority', { enum: ['urgent', 'high', 'medium', 'low'] })
+      .notNull()
+      .default('medium'),
+    points: integer('points'),
+    dueOn: date('due_on', { mode: 'string' }),
+    assigneeId: uuid('assignee_id'),
+    reporterId: uuid('reporter_id').notNull(),
+    parentId: uuid('parent_id'),
+    rank: byteText('rank').notNull(),
+    version: integer('version').notNull().default(1),
+    completedAt: at('completed_at'),
+    archivedAt: at('archived_at'),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('issues_workspace_id').on(t.workspaceId, t.id),
+    unique('issues_project_number').on(t.projectId, t.number),
+    unique('issues_project_rank').on(t.projectId, t.rank),
+    index('issues_status').on(t.projectId, t.statusId),
+    index('issues_parent').on(t.parentId),
+    index('issues_assignee').on(t.workspaceId, t.assigneeId),
+    foreignKey({
+      name: 'issues_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'issues_status_link',
+      columns: [t.workspaceId, t.statusId],
+      foreignColumns: [statuses.workspaceId, statuses.id],
+    }),
+    foreignKey({
+      name: 'issues_assignee_link',
+      columns: [t.workspaceId, t.assigneeId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'issues_reporter',
+      columns: [t.workspaceId, t.reporterId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'issues_parent_link',
+      columns: [t.workspaceId, t.parentId],
+      foreignColumns: [t.workspaceId, t.id],
+    }),
+    inWorkspace(),
+    check('issues_type', sql`type in ('epic', 'story', 'task', 'bug', 'subtask')`),
+    check('issues_priority', sql`priority in ('urgent', 'high', 'medium', 'low')`),
+    check('issues_points', sql`points >= 0`),
+    // The parent's own type is checked in the service.
+    check(
+      'issues_nesting',
+      sql`case type when 'epic' then parent_id is null when 'subtask' then parent_id is not null else true end`,
+    ),
+  ],
+);
+
+export const issueLabels = pgTable(
+  'issue_labels',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    labelId: uuid('label_id').notNull(),
+  },
+  (t) => [
+    unique('issue_labels_issue_label').on(t.issueId, t.labelId),
+    index('issue_labels_label').on(t.labelId),
+    foreignKey({
+      name: 'issue_labels_issue',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    foreignKey({
+      name: 'issue_labels_label_link',
+      columns: [t.workspaceId, t.labelId],
+      foreignColumns: [labels.workspaceId, labels.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+export const comments = pgTable(
+  'comments',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    authorId: uuid('author_id').notNull(),
+    body: text('body').notNull(),
+    /** Set when it was written through Claude. Linked to access_tokens in phase 3. */
+    accessTokenId: uuid('access_token_id'),
+    editedAt: at('edited_at'),
+    deletedAt: at('deleted_at'),
+  },
+  (t) => [
+    index('comments_issue').on(t.issueId, t.createdAt),
+    foreignKey({
+      name: 'comments_issue_link',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    foreignKey({
+      name: 'comments_author',
+      columns: [t.workspaceId, t.authorId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+  ],
+);
+
 export const activity = pgTable(
   'activity',
   {
@@ -249,6 +401,7 @@ export const activity = pgTable(
     workspaceId: workspaceId().references(() => workspaces.id),
     /** Empty for changes to the workspace itself. */
     projectId: uuid('project_id'),
+    issueId: uuid('issue_id'),
     actorId: uuid('actor_id').notNull(),
     /** Set when the change came through Claude. Linked to access_tokens in phase 3. */
     accessTokenId: uuid('access_token_id'),
@@ -260,6 +413,12 @@ export const activity = pgTable(
   },
   (t) => [
     index('activity_project').on(t.workspaceId, t.projectId, t.createdAt),
+    index('activity_issue').on(t.issueId, t.createdAt),
+    foreignKey({
+      name: 'activity_issue_link',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
     foreignKey({
       name: 'activity_project_link',
       columns: [t.workspaceId, t.projectId],

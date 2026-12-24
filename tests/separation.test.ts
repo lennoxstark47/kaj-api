@@ -14,6 +14,11 @@ beforeAll(async () => {
     email: `${randomUUID()}@example.com`,
     role: 'member',
   });
+  for (const world of [a, b]) {
+    const issue = { project: 'MED', type: 'task', title: 'A task', labels: ['orders'] };
+    await world.manager.post(`${world.base}/issues`, issue).expect(201);
+    await world.manager.post(`${world.base}/issues/MED-1/comments`, { body: 'Hello' }).expect(201);
+  }
 });
 
 const count = async (
@@ -27,6 +32,10 @@ const tenantTables = [
   'projects',
   'project_members',
   'statuses',
+  'labels',
+  'issues',
+  'issue_labels',
+  'comments',
   'activity',
 ];
 
@@ -119,11 +128,31 @@ describe('row-level security', () => {
   });
 
   it.each([
+    ['status_id', 'select id from statuses where workspace_id = $1 limit 1', 'issues_status_link'],
+    [
+      'assignee_id',
+      'select user_id id from memberships where workspace_id = $1 limit 1',
+      'issues_assignee_link',
+    ],
+    ['parent_id', 'select id from issues where workspace_id = $1 limit 1', 'issues_parent_link'],
+    ['project_id', 'select id from projects where workspace_id = $1 limit 1', 'issues_project'],
+  ])("refuses an issue whose %s is another workspace's", async (column, find, rule) => {
+    const [theirs] = await asOwner<{ id: string }>(find, [b.workspaceId]);
+    const link = asOwner(`update issues set ${column} = $1 where workspace_id = $2`, [
+      theirs!.id,
+      a.workspaceId,
+    ]);
+    expect(await failure(link)).toContain(rule);
+  });
+
+  it.each([
     ['read sessions', sql`select * from sessions`],
     ['read reset links', sql`select * from password_resets`],
     ['read password hashes', sql`select password_hash from users`],
     ['rewrite history', sql`update activity set action = 'x'`],
     ['erase history', sql`delete from activity`],
+    ['erase an issue', sql`delete from issues`],
+    ['erase a comment', sql`delete from comments`],
     ['turn the policies off', sql`alter table projects disable row level security`],
   ])("the app's user can't %s", async (_what, query) => {
     expect(await failure(database().execute(query))).toMatch(/permission denied|must be owner/);

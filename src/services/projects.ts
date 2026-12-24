@@ -2,7 +2,7 @@ import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { createProjectBody, updateProjectBody } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { projectMembers, projects, statuses, users } from '../db/schema.js';
+import { issues, labels, projectMembers, projects, statuses, users } from '../db/schema.js';
 import { record } from './activity.js';
 import type { Ctx } from './context.js';
 import { brokenUniqueRule, conflict, notFound } from './errors.js';
@@ -19,16 +19,21 @@ const defaultStatuses = [
  * The project with your role in it, or "not found" if you can't know it exists.
  * Every service that works inside a project starts here. Lock it before changing its members.
  */
-export async function findProject(tx: Tx, ctx: Ctx, key: string, options = { lock: false }) {
+export async function findProject(
+  tx: Tx,
+  ctx: Ctx,
+  key: string,
+  { lock = false, what = 'This project' }: { lock?: boolean; what?: string } = {},
+) {
   const query = tx.select().from(projects).where(eq(projects.key, key.toUpperCase()));
-  const [project] = await (options.lock ? query.for('update') : query);
-  if (!project) throw notFound('This project');
+  const [project] = await (lock ? query.for('update') : query);
+  if (!project) throw notFound(what);
   const [membership] = await tx
     .select({ role: projectMembers.role })
     .from(projectMembers)
     .where(and(eq(projectMembers.projectId, project.id), eq(projectMembers.userId, ctx.userId)));
   const found = { ...project, role: membership?.role ?? null };
-  if (!can(ctx, 'project.view', found)) throw notFound('This project');
+  if (!can(ctx, 'project.view', found)) throw notFound(what);
   return found;
 }
 
@@ -44,6 +49,18 @@ async function describe(tx: Tx, ctx: Ctx, project: FoundProject) {
     .from(statuses)
     .where(eq(statuses.projectId, project.id))
     .orderBy(asc(statuses.position));
+  const epics = await tx
+    .select({ number: issues.number, title: issues.title })
+    .from(issues)
+    .where(
+      and(eq(issues.projectId, project.id), eq(issues.type, 'epic'), isNull(issues.archivedAt)),
+    )
+    .orderBy(asc(sql`lower(${issues.title})`), asc(issues.number));
+  const labelNames = await tx
+    .select({ name: labels.name })
+    .from(labels)
+    .where(eq(labels.projectId, project.id))
+    .orderBy(asc(sql`lower(${labels.name})`));
   return {
     id: project.id,
     key: project.key,
@@ -54,6 +71,8 @@ async function describe(tx: Tx, ctx: Ctx, project: FoundProject) {
     role: project.role,
     permissions: permissionsInProject(ctx, project),
     statuses: list,
+    epics: epics.map(({ number, title }) => ({ key: `${project.key}-${number}`, title })),
+    labels: labelNames.map((label) => label.name),
   };
 }
 
@@ -67,7 +86,13 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
         name: projects.name,
         lead: { id: users.id, name: users.name },
         archivedAt: projects.archivedAt,
+        role: projectMembers.role,
+        timeSharedFrom: projects.timeSharedFrom,
         createdAt: projects.createdAt,
+        openIssues: sql<number>`(
+          select count(*)::int from issues i join statuses s on s.id = i.status_id
+          where i.project_id = ${projects.id} and i.archived_at is null
+            and i.type not in ('epic', 'subtask') and s.category <> 'done')`,
         lastChange: sql<{ at: string; action: string; by: string; throughClaude: boolean }>`(
           select json_build_object('at', a.created_at, 'action', a.action, 'by', u.name,
             'throughClaude', a.access_token_id is not null)
@@ -89,11 +114,11 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
       )
       .orderBy(asc(sql`lower(${projects.name})`), asc(projects.key)),
   );
-  return rows.map(({ archivedAt, createdAt, lastChange, ...row }) => ({
+  return rows.map(({ archivedAt, createdAt, lastChange, role, timeSharedFrom, ...row }) => ({
     ...row,
+    permissions: permissionsInProject(ctx, { role, timeSharedFrom }),
     archived: archivedAt !== null,
     createdAt: createdAt.toISOString(),
-    openIssues: 0, // Issues arrive in phase 2.
     lastChange: { ...lastChange, at: new Date(lastChange.at).toISOString() },
   }));
 }
