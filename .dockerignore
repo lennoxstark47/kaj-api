@@ -1,0 +1,7 @@
+# Only what the build needs. Secrets and local data must never enter an image.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src

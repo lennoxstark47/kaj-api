@@ -47,6 +47,10 @@ claude mcp add --transport http kaj http://localhost:5173/mcp --header "Authoriz
 
 The tools are described in `docs/02-mcp-server.md`.
 
+## Run it in production
+
+[deploy/DEPLOY.md](deploy/DEPLOY.md) sets up a server with Docker, step by step. The web app goes on S3 and CloudFront: see `deploy/CLOUDFRONT.md` in `kaj-web`.
+
 ## How it is arranged
 
 - `src/http` turns requests into calls and answers. It holds no rules.
