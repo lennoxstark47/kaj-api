@@ -1,12 +1,14 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
 import * as auth from '../services/auth.js';
+import * as changes from '../services/changes.js';
 import * as comments from '../services/comments.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
+import * as tokens from '../services/tokens.js';
 import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.js';
 
 const keyParam = z.object({ key: z.string() });
@@ -132,6 +134,43 @@ export const routes: Route[] = [
     (_call, ctx) => people.getWorkspace(ctx),
   ),
   workspaceRoute(
+    'patch',
+    '/',
+    'workspace.mcp',
+    {
+      summary: 'Let Claude connect to the workspace, or turn it off',
+      body: c.updateWorkspaceBody,
+      response: c.workspace,
+    },
+    ({ body }, ctx) => people.updateWorkspace(ctx, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/tokens',
+    'token.manage_own',
+    { summary: 'List your access tokens', response: z.array(c.accessToken) },
+    (_call, ctx) => tokens.listTokens(ctx),
+  ),
+  workspaceRoute(
+    'post',
+    '/tokens',
+    'token.manage_own',
+    {
+      summary: 'Create an access token. The token is in this answer only',
+      body: c.createTokenBody,
+      response: c.newAccessToken,
+      status: 201,
+    },
+    ({ body }, ctx) => tokens.createToken(ctx, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/tokens/:id',
+    'token.manage_own',
+    { summary: 'Revoke one of your access tokens', params: idParam },
+    ({ params }, ctx) => tokens.revokeToken(ctx, params.id),
+  ),
+  workspaceRoute(
     'get',
     '/members',
     'people.view',
@@ -246,6 +285,19 @@ export const routes: Route[] = [
     'project.members',
     { summary: 'Remove someone from a project', params: keyAndIdParams },
     ({ params }, ctx) => projectMembers.removeProjectMember(ctx, params.key, params.id),
+  ),
+
+  workspaceRoute(
+    'get',
+    '/projects/:key/activity',
+    'project.view',
+    {
+      summary: 'What changed in a project, newest first',
+      params: keyParam,
+      query: c.projectActivityQuery,
+      response: c.projectActivity,
+    },
+    ({ params, query }, ctx) => changes.getProjectActivity(ctx, params.key, query),
   ),
 
   // Issues

@@ -1,0 +1,81 @@
+import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/server';
+import type { z } from 'zod';
+import type { Ctx } from '../services/context.js';
+import { AppError } from '../services/errors.js';
+import { whoMay, type Permission } from '../services/permissions.js';
+
+/** What a tool does to Kaj's data. It decides the hints, the scope it needs and the rate limit. */
+type Kind = 'read' | 'add' | 'overwrite';
+
+export type Tool = {
+  name: string;
+  title: string;
+  description: string;
+  kind: Kind;
+  /** What the person needs. The service enforces it; naming it here lets the tests check it. */
+  permission: Permission;
+  input: z.ZodType;
+  output: z.ZodType;
+  run: (ctx: Ctx, input: never) => Promise<object>;
+};
+
+export const tool = <I extends z.ZodObject, O extends z.ZodObject>(
+  definition: Omit<Tool, 'input' | 'output' | 'run'> & {
+    input: I;
+    output: O;
+    run: (ctx: Ctx, input: z.output<I>) => Promise<z.input<O>>;
+  },
+): Tool => definition;
+
+export const hints: Record<Kind, ToolAnnotations> = {
+  read: { readOnlyHint: true, openWorldHint: false },
+  add: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  overwrite: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+};
+
+const refusal = (message: string): CallToolResult => ({
+  content: [{ type: 'text', text: message }],
+  isError: true,
+});
+
+/**
+ * Runs a tool. Mistakes come back as a message Claude can act on. Anything unexpected is reported
+ * to onUnexpected and never shown, because database errors carry the values that were sent.
+ */
+export async function runTool(
+  { run, output }: Tool,
+  ctx: Ctx,
+  input: unknown,
+  onUnexpected: (error: unknown) => void,
+): Promise<CallToolResult> {
+  try {
+    const result = output.parse(await run(ctx, input as never)) as Record<string, unknown>;
+    return {
+      content: [{ type: 'text', text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  } catch (error) {
+    if (!(error instanceof AppError)) {
+      onUnexpected(error);
+      return refusal(
+        'Something went wrong in Kaj, and nothing was changed. Try again in a moment.',
+      );
+    }
+    const { permission } = error.details;
+    return refusal(
+      error.code === 'forbidden' && typeof permission === 'string'
+        ? `${error.message} It needs the role of ${whoMay(permission)}. Someone with that role can do it, or change your role in Kaj.`
+        : error.message,
+    );
+  }
+}

@@ -7,7 +7,9 @@ import { config } from '../config.js';
 import { sessionLifetimeMs } from '../services/auth.js';
 import { resolveSession, type Ctx, type Session } from '../services/context.js';
 import { AppError, invalid, notFound } from '../services/errors.js';
-import { log, safeError } from './log.js';
+import { toAppError } from './errors.js';
+import { log } from './log.js';
+import { mcpRouter } from './mcp.js';
 import type { Route } from './route.js';
 import { routes as allRoutes } from './routes.js';
 
@@ -95,18 +97,7 @@ const logRequests: RequestHandler = (_req, res, next) => {
 };
 
 const showError: ErrorRequestHandler = (error: unknown, _req: Request, res, _next) => {
-  let shown: AppError;
-  const { type, status } = error as { type?: string; status?: number };
-  if (error instanceof AppError) shown = error;
-  else if (type === 'entity.parse.failed') shown = invalid({ body: 'Send valid JSON' });
-  else if (type === 'entity.too.large')
-    shown = new AppError(413, 'too_large', 'This is too much to send at once.');
-  else if (status && status >= 400 && status < 500)
-    shown = new AppError(status, 'bad_request', 'Check the request.');
-  else {
-    log.error({ requestId: res.locals.requestId as string, ...safeError(error) }, 'request failed');
-    shown = new AppError(500, 'server_error', 'Something went wrong. Try again in a moment.');
-  }
+  const shown = toAppError(error, res.locals.requestId as string);
   if (shown.status === 429) res.set('retry-after', String(shown.details.retryAfterSeconds));
   const { code, message, details } = shown;
   res.status(shown.status).json({ error: { code, message, details } });
@@ -130,6 +121,8 @@ export function createApp(routes: Route[] = allRoutes) {
     res.set('cache-control', 'no-store');
     next();
   });
+  // Before the cookie is read, so a session can never work there.
+  app.use('/mcp', mcpRouter());
   app.use(sameSiteOnly, cookieParser(), express.json({ limit: '200kb' }));
   for (const route of routes) app[route.method](route.path, handle(route));
   app.use(() => {

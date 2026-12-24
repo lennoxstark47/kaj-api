@@ -2,7 +2,7 @@ import type pg from 'pg';
 
 /** What the app's database user may do. It never owns a table, and history can't be rewritten. */
 const tablePrivileges: Record<string, string> = {
-  workspaces: 'select',
+  workspaces: 'select, update (mcp_enabled)',
   users: 'select (id, created_at, email, name, theme), update (name, theme)',
   memberships: 'select, insert, update',
   invitations: 'select, insert, update, delete',
@@ -15,6 +15,9 @@ const tablePrivileges: Record<string, string> = {
   issues: 'select, insert, update',
   issue_labels: 'select, insert, delete',
   comments: 'select, insert, update',
+  access_tokens:
+    'select (id, created_at, workspace_id, user_id, name, client_label, scopes, last_used_at, expires_at, revoked_at), insert, update (revoked_at)',
+  request_keys: 'select, insert, delete',
   activity: 'select, insert',
 };
 

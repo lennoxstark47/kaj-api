@@ -70,6 +70,14 @@ const issueFields = z.object({
     )
     .max(20, 'Use 20 labels or fewer'),
 });
+/** The same rules for the tools Claude uses. */
+export const issueText = {
+  title: issueFields.shape.title,
+  description: issueFields.shape.description,
+  points: issueFields.shape.points,
+  dueOn: issueFields.shape.dueOn,
+  label: issueFields.shape.labels.element,
+};
 const version = z.int().min(1);
 
 // Requests
@@ -96,6 +104,14 @@ export const boardQuery = z.object({
     .default('story,task,bug')
     .transform((text) => text.split(','))
     .pipe(z.array(issueType)),
+});
+export const projectActivityQuery = z.object({
+  by: z.enum(['everyone', 'people', 'claude']).default('everyone'),
+  change: z.enum(['any', 'created', 'status', 'details', 'comments', 'archived']).default('any'),
+  /** How far back to look. Leave out for everything. */
+  days: z.coerce.number().int().min(1).max(365).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+  after: id.optional(),
 });
 export const issueActivityQuery = z.object({
   show: z.enum(['all', 'comments', 'history']).default('all'),
@@ -136,6 +152,13 @@ export const updateProjectBody = z
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Send something to change');
 export const projectMemberBody = z.object({ role: projectRole });
+export const updateWorkspaceBody = z.object({ mcpEnabled: z.boolean() });
+export const createTokenBody = z.object({
+  name: z.string().trim().min(1, 'Enter a name').max(60, 'Use 60 characters or fewer'),
+  /** False for a token that can only read. */
+  canChange: z.boolean(),
+  expiresInDays: z.int().min(1).max(365).default(90),
+});
 export const listProjectsQuery = z.object({
   archived: z.enum(['true', 'false']).default('false'),
 });
@@ -149,7 +172,22 @@ export const workspaceSummary = z.object({
   name: z.string(),
   role: workspaceRole,
 });
-export const workspace = workspaceSummary.extend({ permissions: z.array(z.string()) });
+export const workspace = workspaceSummary.extend({
+  permissions: z.array(z.string()),
+  /** Whether Claude may connect. */
+  mcpEnabled: z.boolean(),
+});
+export const accessToken = z.object({
+  id,
+  name: z.string(),
+  canChange: z.boolean(),
+  createdAt: when,
+  lastUsedAt: when.nullable(),
+  expiresAt: when,
+  expired: z.boolean(),
+});
+/** The token itself is shown once. Only its hash is kept. */
+export const newAccessToken = accessToken.extend({ token: z.string() });
 export const invitationPreview = z.object({
   workspaceName: z.string(),
   email: z.string(),
@@ -169,7 +207,7 @@ export const newInvitation = invitation.extend({ url: z.string(), emailed: z.boo
 export const member = z.object({
   id,
   name: z.string(),
-  /** Only for people who can manage members. */
+  /** Your own, or everyone's if you can manage members. */
   email: z.string().optional(),
   role: workspaceRole,
   active: z.boolean(),
@@ -207,6 +245,13 @@ export const project = z.object({
   epics: z.array(z.object({ key: z.string(), title: z.string() })),
   labels: z.array(z.string()),
 });
+/** Set for 24 hours when the latest change came through Claude, until a person changes the issue. */
+const claudeMark = z.object({
+  action: z.enum(['created', 'moved', 'updated', 'restored']),
+  at: when,
+  /** Whose Claude it was. */
+  by: z.string(),
+});
 /** What a card needs. Short, because a board can hold hundreds. */
 export const card = z.object({
   key: z.string(),
@@ -220,6 +265,7 @@ export const card = z.object({
   version: z.number(),
   comments: z.number(),
   subtasks: z.object({ done: z.number(), total: z.number() }),
+  claude: claudeMark.nullable(),
 });
 export const board = z.object({
   /** False for a project where nothing has been created yet. */
@@ -249,6 +295,7 @@ export const issue = z.object({
       title: z.string(),
       status,
       assignee: person.nullable(),
+      claude: claudeMark.nullable(),
     }),
   ),
   version: z.number(),
@@ -281,6 +328,24 @@ export const issueActivity = z.object({
   ),
   /** Older entries exist. Ask again with a higher limit. */
   more: z.boolean(),
+});
+export const projectActivity = z.object({
+  /** Newest first. */
+  changes: z.array(
+    entry.extend({
+      /** The token it came through, to group one Claude's changes. Empty for a person's own. */
+      tokenId: id.nullable(),
+      action: z.string(),
+      field: z.string().nullable(),
+      oldValue: z.unknown(),
+      newValue: z.unknown(),
+      issue: z.object({ key: z.string(), type: issueType, title: z.string() }).nullable(),
+      /** Who was added, changed or removed, when the change is about a member. */
+      about: person.nullable(),
+    }),
+  ),
+  /** Send as "after" for older changes. Empty when there are none. */
+  next: id.nullable(),
 });
 export const projectMember = z.object({
   id,

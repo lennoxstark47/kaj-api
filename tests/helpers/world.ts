@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pg from 'pg';
 import request, { type Test } from 'supertest';
-import { inject } from 'vitest';
+import { afterAll, inject } from 'vitest';
 import type { ProjectRole, WorkspaceRole } from '../../src/contract/index.js';
 import { createApp } from '../../src/http/app.js';
 import { hashPassword } from '../../src/services/secrets.js';
@@ -13,16 +13,14 @@ export const app = createApp();
 export const password = 'correct horse battery';
 const passwordHash = await hashPassword(password);
 
+// Kept open for the whole test file, because a new connection for each check is slow.
+const owner = new pg.Pool({ connectionString: inject('db').owner, max: 4, allowExitOnIdle: true });
+owner.on('error', () => undefined);
+afterAll(() => owner.end());
+
 /** Runs SQL as the owner, for arranging and checking. Kaj itself never does this. */
-export async function asOwner<T extends pg.QueryResultRow>(text: string, values: unknown[] = []) {
-  const client = new pg.Client({ connectionString: inject('db').owner });
-  await client.connect();
-  try {
-    return (await client.query<T>(text, values)).rows;
-  } finally {
-    await client.end();
-  }
-}
+export const asOwner = async <T extends pg.QueryResultRow>(text: string, values: unknown[] = []) =>
+  (await owner.query<T>(text, values)).rows;
 
 export class Person {
   constructor(
@@ -101,6 +99,13 @@ export async function createWorld() {
 }
 
 export type World = Awaited<ReturnType<typeof createWorld>>;
+
+export async function newAccessToken(person: Person, world: World, canChange = true) {
+  const { body } = await person
+    .post(`${world.base}/tokens`, { name: 'Work laptop', canChange })
+    .expect(201);
+  return body as { id: string; token: string };
+}
 
 export async function emailsTo(address: string) {
   const dir = process.env.MAIL_OUTBOX_DIR!;

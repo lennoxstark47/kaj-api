@@ -266,6 +266,61 @@ export const labels = pgTable(
   ],
 );
 
+/** What Claude connects with. It acts as one person in one workspace. Only a hash is kept. */
+export const accessTokens = pgTable(
+  'access_tokens',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    userId: uuid('user_id').notNull(),
+    name: text('name').notNull(),
+    clientLabel: text('client_label').notNull().default('Claude'),
+    tokenHash: text('token_hash').notNull().unique(),
+    scopes: text('scopes').array().notNull(),
+    lastUsedAt: at('last_used_at'),
+    expiresAt: at('expires_at').notNull(),
+    revokedAt: at('revoked_at'),
+  },
+  (t) => [
+    unique('access_tokens_workspace_id').on(t.workspaceId, t.id),
+    index('access_tokens_user').on(t.workspaceId, t.userId),
+    foreignKey({
+      name: 'access_tokens_person',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check(
+      'access_tokens_scopes',
+      sql`scopes <@ array['kaj:read', 'kaj:write'] and 'kaj:read' = any(scopes)`,
+    ),
+  ],
+);
+
+/** The first answer to a create request, so that repeating it creates nothing new. */
+export const requestKeys = pgTable(
+  'request_keys',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    accessTokenId: uuid('access_token_id').notNull(),
+    key: text('key').notNull(),
+    response: jsonb('response').notNull(),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    unique('request_keys_token_key').on(t.accessTokenId, t.key),
+    foreignKey({
+      name: 'request_keys_token',
+      columns: [t.workspaceId, t.accessTokenId],
+      foreignColumns: [accessTokens.workspaceId, accessTokens.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
 /** sprint_id joins in phase 4 and estimate_minutes in phase 5. */
 export const issues = pgTable(
   'issues',
@@ -372,7 +427,7 @@ export const comments = pgTable(
     issueId: uuid('issue_id').notNull(),
     authorId: uuid('author_id').notNull(),
     body: text('body').notNull(),
-    /** Set when it was written through Claude. Linked to access_tokens in phase 3. */
+    /** Set when it was written through Claude. */
     accessTokenId: uuid('access_token_id'),
     editedAt: at('edited_at'),
     deletedAt: at('deleted_at'),
@@ -389,6 +444,11 @@ export const comments = pgTable(
       columns: [t.workspaceId, t.authorId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
     }),
+    foreignKey({
+      name: 'comments_token',
+      columns: [t.workspaceId, t.accessTokenId],
+      foreignColumns: [accessTokens.workspaceId, accessTokens.id],
+    }),
     inWorkspace(),
   ],
 );
@@ -403,7 +463,7 @@ export const activity = pgTable(
     projectId: uuid('project_id'),
     issueId: uuid('issue_id'),
     actorId: uuid('actor_id').notNull(),
-    /** Set when the change came through Claude. Linked to access_tokens in phase 3. */
+    /** Set when the change came through Claude. */
     accessTokenId: uuid('access_token_id'),
     requestId: uuid('request_id').notNull(),
     action: text('action').notNull(),
@@ -428,6 +488,11 @@ export const activity = pgTable(
       name: 'activity_actor',
       columns: [t.workspaceId, t.actorId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'activity_token',
+      columns: [t.workspaceId, t.accessTokenId],
+      foreignColumns: [accessTokens.workspaceId, accessTokens.id],
     }),
     inWorkspace(),
   ],

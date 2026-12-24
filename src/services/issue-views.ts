@@ -34,6 +34,26 @@ const status = { id: statuses.id, name: statuses.name, category: statuses.catego
 const assignees = alias(users, 'assignees');
 const parents = alias(issues, 'parents');
 
+type ClaudeMark = { action: 'created' | 'moved' | 'updated' | 'restored'; at: string; by: string };
+
+/**
+ * What to show on a card or row when Claude made the latest change in the last 24 hours. A change by
+ * a person clears it. Comments and order don't count, because they don't change the issue itself.
+ */
+const claudeMark = sql<ClaudeMark | null>`(
+  select case when a.access_token_id is not null and a.created_at > now() - interval '24 hours'
+    then json_build_object('at', a.created_at, 'by', u.name, 'action', case
+      when a.action = 'issue.created' then 'created'
+      when a.action = 'issue.restored' then 'restored'
+      when exists (select 1 from activity s where s.issue_id = a.issue_id
+        and s.request_id = a.request_id and s.field = 'status') then 'moved'
+      else 'updated' end) end
+  from activity a join users u on u.id = a.actor_id
+  where a.issue_id = ${issues.id} and a.action like 'issue.%' and a.action <> 'issue.reordered'
+  order by a.created_at desc limit 1)`;
+const showMark = (mark: ClaudeMark | null) =>
+  mark && { ...mark, at: new Date(mark.at).toISOString() };
+
 /** Everything the Issue screen shows, apart from its comments and history. */
 export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, issueId: string) {
   const keyOf = (number: number) => `${project.key}-${number}`;
@@ -65,6 +85,7 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
       title: issues.title,
       status,
       assignee: { id: assignees.id, name: assignees.name },
+      claude: claudeMark,
     })
     .from(issues)
     .innerJoin(statuses, eq(statuses.id, issues.statusId))
@@ -97,7 +118,11 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     reporter: found!.reporter,
     parent: parent && { key: keyOf(parent.number), title: parent.title, type: parent.type },
     labels: labelRows.map((label) => label.name),
-    children: children.map(({ number, ...child }) => ({ key: keyOf(number), ...child })),
+    children: children.map(({ number, claude, ...child }) => ({
+      key: keyOf(number),
+      ...child,
+      claude: showMark(claude),
+    })),
     version: issue.version,
     archived: issue.archivedAt !== null,
     createdAt: issue.createdAt.toISOString(),
@@ -150,6 +175,7 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
           total: count(subtasks),
           done: count(sql`${subtasks} and s.category = 'done'`),
         },
+        claude: claudeMark,
       })
       .from(issues)
       .innerJoin(statuses, eq(statuses.id, issues.statusId))
@@ -165,10 +191,11 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       .orderBy(asc(issues.rank));
     const hasIssues = rows.length > 0 || (await tx.$count(issues, here)) > 0;
 
-    const cards = rows.map(({ statusId, number, parent, ...card }) => ({
+    const cards = rows.map(({ statusId, number, parent, claude, ...card }) => ({
       statusId,
       card: {
         ...card,
+        claude: showMark(claude),
         key: `${project.key}-${number}`,
         parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
       },

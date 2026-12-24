@@ -6,6 +6,7 @@ import { issues, labels, projectMembers, projects, statuses, users } from '../db
 import { record } from './activity.js';
 import type { Ctx } from './context.js';
 import { brokenUniqueRule, conflict, notFound } from './errors.js';
+import { findPerson, findProjectKey } from './names.js';
 import { can, permissionsInProject, requirePermission } from './permissions.js';
 
 const defaultStatuses = [
@@ -123,21 +124,39 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
   }));
 }
 
+/** A project's key from its key or name. */
+export const resolveProjectKey = (ctx: Ctx, text: string) =>
+  withWorkspace(ctx, async (tx) => {
+    const key = await findProjectKey(tx, ctx, text);
+    return (await findProject(tx, ctx, key)).key;
+  });
+
 export async function getProject(ctx: Ctx, key: string) {
   return withWorkspace(ctx, async (tx) => describe(tx, ctx, await findProject(tx, ctx, key)));
 }
 
-export async function createProject(ctx: Ctx, input: z.infer<typeof createProjectBody>) {
+/** You become a manager of it, and so does the lead if that is someone else. */
+export async function createProject(
+  ctx: Ctx,
+  input: z.infer<typeof createProjectBody>,
+  leadName?: string,
+) {
   requirePermission(ctx, 'project.create');
   const { workspaceId, userId } = ctx;
   try {
     return await withWorkspace(ctx, async (tx) => {
+      const leadId = leadName ? (await findPerson(tx, ctx, 'lead', leadName)).id : userId;
       const [project] = await tx
         .insert(projects)
-        .values({ workspaceId, leadId: userId, ...input })
+        .values({ workspaceId, leadId, ...input })
         .returning();
       const projectId = project!.id;
-      await tx.insert(projectMembers).values({ workspaceId, projectId, userId, role: 'manager' });
+      const managers = [...new Set([userId, leadId])];
+      await tx
+        .insert(projectMembers)
+        .values(
+          managers.map((id) => ({ workspaceId, projectId, userId: id, role: 'manager' as const })),
+        );
       await tx.insert(statuses).values(
         defaultStatuses.map((status, position) => ({
           workspaceId,
@@ -147,6 +166,13 @@ export async function createProject(ctx: Ctx, input: z.infer<typeof createProjec
         })),
       );
       await record(tx, ctx, { projectId, action: 'project.created', newValue: input });
+      if (leadId !== userId) {
+        await record(tx, ctx, {
+          projectId,
+          action: 'member.added',
+          newValue: { userId: leadId, role: 'manager' },
+        });
+      }
       return describe(tx, ctx, { ...project!, role: 'manager' });
     });
   } catch (error) {

@@ -4,7 +4,7 @@ import pg from 'pg';
 import { beforeAll, describe, expect, inject, it } from 'vitest';
 import { database, withWorkspace } from '../src/db/client.js';
 import { assertPoliciesApply } from '../src/db/safety.js';
-import { createWorld, asOwner, type World } from './helpers/world.js';
+import { createWorld, asOwner, newAccessToken, type World } from './helpers/world.js';
 
 let a: World;
 let b: World;
@@ -18,6 +18,12 @@ beforeAll(async () => {
     const issue = { project: 'MED', type: 'task', title: 'A task', labels: ['orders'] };
     await world.manager.post(`${world.base}/issues`, issue).expect(201);
     await world.manager.post(`${world.base}/issues/MED-1/comments`, { body: 'Hello' }).expect(201);
+    const token = await newAccessToken(world.manager, world);
+    await asOwner(
+      `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
+       values ($1, $2, 'one', '{}', now())`,
+      [world.workspaceId, token.id],
+    );
   }
 });
 
@@ -37,6 +43,8 @@ const tenantTables = [
   'issue_labels',
   'comments',
   'activity',
+  'access_tokens',
+  'request_keys',
 ];
 
 /** The database's own message. Drizzle wraps it. */
@@ -148,6 +156,7 @@ describe('row-level security', () => {
   it.each([
     ['read sessions', sql`select * from sessions`],
     ['read reset links', sql`select * from password_resets`],
+    ['read token hashes', sql`select token_hash from access_tokens`],
     ['read password hashes', sql`select password_hash from users`],
     ['rewrite history', sql`update activity set action = 'x'`],
     ['erase history', sql`delete from activity`],

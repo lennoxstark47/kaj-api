@@ -37,13 +37,24 @@ Emails are written to `.outbox` instead of being sent. Look there for invitation
 | `npm run db:generate` | Writes a migration after a change to `src/db/schema.ts`                   |
 | `npm run kaj`         | Lists the commands that create, suspend and resume a workspace            |
 
+## Connect Claude Code
+
+Sign in, open **Claude connection**, and create a token. The page shows a command to paste, such as:
+
+```sh
+claude mcp add --transport http kaj http://localhost:5173/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+The tools are described in `docs/02-mcp-server.md`.
+
 ## How it is arranged
 
 - `src/http` turns requests into calls and answers. It holds no rules.
+- `src/mcp` holds the tools Claude uses. They translate too, and call the same services.
 - `src/services` holds every rule, permission and database query. The lint refuses a database import anywhere else.
 - `src/contract` describes requests and answers. `openapi.json` is generated from it.
 - `src/db` holds the tables, migrations and policies.
 
 Every tenant query runs inside `withWorkspace`, and PostgreSQL's own policies hide other workspaces even if a query forgets. The server refuses to start if its database user could get past them.
 
-A new route goes in `src/http/routes.ts` with its permission, and in `tests/route-cases.ts`. The tests fail until it is in both.
+A new route goes in `src/http/routes.ts` with its permission, and in `tests/route-cases.ts`. The tests fail until it is in both. A new tool goes in `src/mcp/tools.ts` and `tests/tool-cases.ts` in the same way.

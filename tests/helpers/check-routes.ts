@@ -9,7 +9,7 @@ export const call = (person: Person, name: string, request: { path: string; body
 };
 
 /** Everything in a workspace, to prove that a refused request changed nothing. */
-const contents = (world: World) =>
+export const contents = (world: World) =>
   asOwner(
     `select 'm' as t, md5(string_agg(m::text, '|' order by id)) as h from memberships m where workspace_id = $1
      union all select 'i', md5(string_agg(i::text, '|' order by id)) from invitations i where workspace_id = $1
@@ -19,6 +19,9 @@ const contents = (world: World) =>
      union all select 'l', md5(string_agg(l::text, '|' order by id)) from labels l where workspace_id = $1
      union all select 'il', md5(string_agg(x::text, '|' order by id)) from issue_labels x where workspace_id = $1
      union all select 'c', md5(string_agg(c::text, '|' order by id)) from comments c where workspace_id = $1
+     union all select 't', md5(string_agg(t::text, '|' order by id)) from access_tokens t where workspace_id = $1
+     union all select 'k', md5(string_agg(k::text, '|' order by id)) from request_keys k where workspace_id = $1
+     union all select 'w', md5(w::text) from workspaces w where id = $1
      union all select 'a', md5(string_agg(a::text, '|' order by id)) from activity a where workspace_id = $1`,
     [world.workspaceId],
   );

@@ -1,0 +1,151 @@
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
+import { z } from 'zod';
+import type { projectActivityQuery } from '../contract/index.js';
+import { withWorkspace, type Tx } from '../db/client.js';
+import { activity, issues, projects, users } from '../db/schema.js';
+import type { Ctx } from './context.js';
+import { invalid } from './errors.js';
+import { findIssue } from './issue-views.js';
+import { findMoment, findPerson, findProjectKey, visibleProjects } from './names.js';
+import { findProject } from './projects.js';
+
+/* What changed, across issues. The history of one issue for its own screen is in issue-views.ts. */
+
+const about = alias(users, 'about');
+
+/** Newest first. "after" is the id of the last change already seen. */
+async function selectChanges(
+  tx: Tx,
+  where: (SQL | undefined)[],
+  { limit, after }: { limit: number; after?: string | undefined },
+) {
+  const rows = await tx
+    .select({
+      id: activity.id,
+      at: activity.createdAt,
+      by: { id: users.id, name: users.name },
+      tokenId: activity.accessTokenId,
+      action: activity.action,
+      field: activity.field,
+      oldValue: activity.oldValue,
+      newValue: activity.newValue,
+      projectKey: projects.key,
+      issue: { number: issues.number, type: issues.type, title: issues.title },
+      about: { id: about.id, name: about.name },
+    })
+    .from(activity)
+    .innerJoin(projects, eq(projects.id, activity.projectId))
+    .innerJoin(users, eq(users.id, activity.actorId))
+    .leftJoin(issues, eq(issues.id, activity.issueId))
+    .leftJoin(
+      about,
+      sql`${activity.action} like 'member.%'
+        and ${about.id} = coalesce(${activity.newValue}->>'userId', ${activity.oldValue}->>'userId')::uuid`,
+    )
+    .where(
+      and(
+        ...where,
+        // The place of a card among others says nothing in a list of changes.
+        ne(activity.action, 'issue.reordered'),
+        after
+          ? sql`(${activity.createdAt}, ${activity.id}) <
+              (select x.created_at, x.id from activity x where x.id = ${after})`
+          : undefined,
+      ),
+    )
+    .orderBy(desc(activity.createdAt), desc(activity.id))
+    .limit(limit + 1);
+  const shown = rows.slice(0, limit);
+  return {
+    changes: shown.map(({ at, projectKey, issue, ...row }) => ({
+      ...row,
+      at: at.toISOString(),
+      throughClaude: row.tokenId !== null,
+      project: projectKey,
+      issue: issue && {
+        key: `${projectKey}-${issue.number}`,
+        type: issue.type,
+        title: issue.title,
+      },
+    })),
+    next: rows.length > limit ? shown.at(-1)!.id : null,
+  };
+}
+
+const through = (by: 'everyone' | 'people' | 'claude') =>
+  by === 'everyone'
+    ? undefined
+    : by === 'claude'
+      ? isNotNull(activity.accessTokenId)
+      : isNull(activity.accessTokenId);
+
+const kinds = {
+  any: undefined,
+  created: inArray(activity.action, ['issue.created', 'project.created']),
+  status: and(eq(activity.action, 'issue.updated'), eq(activity.field, 'status')),
+  details: or(
+    and(eq(activity.action, 'issue.updated'), ne(activity.field, 'status')),
+    eq(activity.action, 'project.renamed'),
+    sql`${activity.action} like 'member.%'`,
+  ),
+  comments: sql`${activity.action} like 'comment.%'`,
+  archived: sql`split_part(${activity.action}, '.', 2) in ('archived', 'restored')`,
+};
+
+export async function getProjectActivity(
+  ctx: Ctx,
+  key: string,
+  { by, change, days, limit, after }: z.infer<typeof projectActivityQuery>,
+) {
+  return withWorkspace(ctx, async (tx) => {
+    const project = await findProject(tx, ctx, key);
+    const where = [
+      eq(activity.projectId, project.id),
+      through(by),
+      kinds[change],
+      days ? sql`${activity.createdAt} > now() - make_interval(days => ${days})` : undefined,
+    ];
+    return selectChanges(tx, where, { limit, after });
+  });
+}
+
+export type ChangeSearch = {
+  project?: string | undefined;
+  issue?: string | undefined;
+  actor?: string | undefined;
+  via?: 'claude' | 'web' | undefined;
+  since?: string | undefined;
+  limit: number;
+  cursor?: string | undefined;
+};
+
+/** Changes in every project this person can open, by names instead of ids. */
+export async function searchChanges(ctx: Ctx, input: ChangeSearch) {
+  return withWorkspace(ctx, async (tx) => {
+    let inside = (await visibleProjects(tx, ctx)).map((project) => project.id);
+    if (input.project) {
+      const key = await findProjectKey(tx, ctx, input.project);
+      inside = [(await findProject(tx, ctx, key)).id];
+    }
+    const where: (SQL | undefined)[] = [
+      inside.length > 0 ? inArray(activity.projectId, inside) : sql`false`,
+      through(input.via === 'claude' ? 'claude' : input.via === 'web' ? 'people' : 'everyone'),
+    ];
+    if (input.issue) {
+      where.push(eq(activity.issueId, (await findIssue(tx, ctx, input.issue)).issue.id));
+    }
+    if (input.actor) {
+      const person = await findPerson(tx, ctx, 'actor', input.actor, { includeFormer: true });
+      where.push(eq(activity.actorId, person.id));
+    }
+    if (input.since) {
+      where.push(sql`${activity.createdAt} >= ${await findMoment(tx, 'since', input.since)}`);
+    }
+    const after = input.cursor;
+    if (after && !z.uuid().safeParse(after).success) {
+      throw invalid({ cursor: 'Use the next_cursor from the last answer, unchanged.' });
+    }
+    return selectChanges(tx, where, { limit: input.limit, after });
+  });
+}

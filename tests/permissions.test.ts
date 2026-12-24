@@ -36,6 +36,7 @@ const requirements: [row: string, permissions: ProjectPermission[], answers: str
 const workspaceRequirements: Record<WorkspacePermission, { member: boolean; admin: boolean }> = {
   'workspace.view': { member: true, admin: true },
   'people.view': { member: true, admin: true },
+  'token.manage_own': { member: true, admin: true },
   'project.create': { member: true, admin: true },
   'people.manage': { member: false, admin: true },
   'workspace.rename': { member: false, admin: true },

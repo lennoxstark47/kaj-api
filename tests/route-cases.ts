@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { invite } from '../src/services/people.js';
-import { createPerson, addToWorkspace, type Person, type World } from './helpers/world.js';
+import {
+  createPerson,
+  addToWorkspace,
+  newAccessToken,
+  type Person,
+  type World,
+} from './helpers/world.js';
 
 type Request = { path: string; body?: object };
 
@@ -71,6 +77,25 @@ export const sessionRoutes = ['GET /api/v1/me', 'PATCH /api/v1/me', 'GET /api/v1
 
 export const workspaceRoutes: Record<string, RouteCase> = {
   'GET /': { request: (w) => ({ path: `${w.base}/` }), expect: everyone(200) },
+  'PATCH /': {
+    request: (w) => ({ path: `${w.base}/`, body: { mcpEnabled: false } }),
+    expect: adminsOnly(200),
+  },
+  'GET /tokens': { request: (w) => ({ path: `${w.base}/tokens` }), expect: everyone(200) },
+  'POST /tokens': {
+    request: (w) => ({
+      path: `${w.base}/tokens`,
+      body: { name: 'Laptop', canChange: true },
+    }),
+    expect: everyone(201),
+  },
+  // The developer made it. Nobody else can know it exists, not even an admin.
+  'DELETE /tokens/:id': {
+    request: async (w) => ({
+      path: `${w.base}/tokens/${(await newAccessToken(w.developer, w)).id}`,
+    }),
+    expect: { ...everyone(404), developer: 204 },
+  },
   'GET /members': { request: (w) => ({ path: `${w.base}/members` }), expect: everyone(200) },
   'PATCH /members/:id': {
     request: async (w) => ({
@@ -142,6 +167,10 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       return { path };
     },
     expect: projectManagers(204),
+  },
+  'GET /projects/:key/activity': {
+    request: (w) => ({ path: `${w.base}/projects/MED/activity` }),
+    expect: projectMembers(200),
   },
   'GET /projects/:key/board': {
     request: (w) => ({ path: `${w.base}/projects/MED/board` }),

@@ -130,9 +130,11 @@ describe('invitations', () => {
 });
 
 describe('people in a workspace', () => {
-  it('only show addresses to people who manage them', async () => {
+  it('only show addresses to people who manage them, apart from your own', async () => {
     const world = await createWorld();
-    expect((await world.member.get(`${world.base}/members`)).text).not.toContain('@');
+    const { text } = await world.member.get(`${world.base}/members`);
+    expect(text.match(/@/g)).toHaveLength(1);
+    expect(text).toContain(world.member.email);
     expect((await world.admin.get(`${world.base}/members`)).text).toContain(world.member.email);
   });
 

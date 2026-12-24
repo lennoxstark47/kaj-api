@@ -6,6 +6,7 @@ import {
   type acceptInvitationBody,
   type inviteBody,
   type updateMemberBody,
+  type updateWorkspaceBody,
 } from '../contract/index.js';
 import { database, withWorkspace, type Tx } from '../db/client.js';
 import {
@@ -25,16 +26,44 @@ import { can, permissionsInWorkspace, requirePermission } from './permissions.js
 import { replaceLead, requireOtherManager } from './project-members.js';
 import { limits } from './rate-limit.js';
 import { hashPassword, hashToken, newToken } from './secrets.js';
+import { revokeAllTokens } from './tokens.js';
 
 const invitationLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
 export async function getWorkspace(ctx: Ctx) {
   requirePermission(ctx, 'workspace.view');
   const [row] = await withWorkspace(ctx, (tx) =>
-    tx.select({ slug: workspaces.slug, name: workspaces.name }).from(workspaces),
+    tx
+      .select({
+        slug: workspaces.slug,
+        name: workspaces.name,
+        timeZone: workspaces.timeZone,
+        mcpEnabled: workspaces.mcpEnabled,
+      })
+      .from(workspaces),
   );
   if (!row) throw notFound('This workspace');
   return { ...row, role: ctx.workspaceRole, permissions: permissionsInWorkspace(ctx) };
+}
+
+/** Turning Claude off refuses every token at once. Turning it on again lets them back in. */
+export async function updateWorkspace(
+  ctx: Ctx,
+  { mcpEnabled }: z.infer<typeof updateWorkspaceBody>,
+) {
+  requirePermission(ctx, 'workspace.mcp');
+  await withWorkspace(ctx, async (tx) => {
+    const [before] = await tx.select().from(workspaces).for('update');
+    if (before!.mcpEnabled === mcpEnabled) return;
+    await tx.update(workspaces).set({ mcpEnabled }).where(eq(workspaces.id, ctx.workspaceId));
+    await record(tx, ctx, {
+      action: 'workspace.updated',
+      field: 'mcp_enabled',
+      oldValue: before!.mcpEnabled,
+      newValue: mcpEnabled,
+    });
+  });
+  return getWorkspace(ctx);
 }
 
 export async function listMembers(ctx: Ctx) {
@@ -56,7 +85,7 @@ export async function listMembers(ctx: Ctx) {
   );
   return rows.map(({ deactivatedAt, email, ...row }) => ({
     ...row,
-    ...(manages ? { email } : {}),
+    ...(manages || row.id === ctx.userId ? { email } : {}),
     active: deactivatedAt === null,
   }));
 }
@@ -92,7 +121,10 @@ export async function updateMember(
         'A workspace needs at least one admin. Make someone else an admin first.',
       );
     }
-    if (wasActive && !active) await leaveProjects(tx, userId);
+    if (wasActive && !active) {
+      await leaveProjects(tx, userId);
+      await revokeAllTokens(tx, userId);
+    }
 
     await tx
       .update(memberships)

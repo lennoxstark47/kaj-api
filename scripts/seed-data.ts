@@ -6,10 +6,12 @@ import { memberships, users } from '../src/db/schema.js';
 import type { Ctx } from '../src/services/context.js';
 import { acceptInvitation, invite } from '../src/services/people.js';
 import { setProjectMember } from '../src/services/project-members.js';
+import { addCommentOnce, createIssues, updateIssues } from '../src/services/batches.js';
 import { addComment } from '../src/services/comments.js';
 import { createIssue } from '../src/services/issues.js';
 import { createProject, getProject } from '../src/services/projects.js';
 import { clearLimits } from '../src/services/rate-limit.js';
+import { createToken } from '../src/services/tokens.js';
 import { createWorkspace } from '../src/services/workspace-admin.js';
 
 /** The invented people and projects from the Figma file. Uses the services, so rules and history apply. */
@@ -195,5 +197,28 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
     type: 'bug',
     description: 'দীর্ঘ ঠিকানার **শেষ লাইন** ছাপা হয় না। Long addresses lose their last line.',
     labels: ['ঠিকানা'],
+  });
+  await claudeAtWork(priya, split);
+}
+
+/** What the Figma screens show Claude doing for Priya. The token itself is thrown away, so it opens nothing. */
+async function claudeAtWork(priya: Ctx, split: string) {
+  const { id } = await createToken(priya, {
+    name: 'Work laptop',
+    canChange: true,
+    expiresInDays: 90,
+  });
+  const claude = () => ({ ...priya, accessTokenId: id, requestId: randomUUID() });
+  await createIssues(claude(), {
+    project: 'MED',
+    issues: [
+      { title: 'Save a delivery address for next time', type: 'story', parent: 'Checkout' },
+      { title: 'Explain why a prescription was rejected', type: 'task', parent: 'Prescriptions' },
+    ],
+  });
+  await updateIssues(claude(), { keys: [split], changes: { priority: 'high' } });
+  await addCommentOnce(claude(), {
+    key: split,
+    body: 'The order page now reads two delivery times. **Still to do:** the refund for missing items.',
   });
 }

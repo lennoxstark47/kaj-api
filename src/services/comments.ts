@@ -21,31 +21,32 @@ const me = async (tx: Tx, ctx: Ctx) => {
   return person!;
 };
 
-export async function addComment(ctx: Ctx, key: string, body: string) {
-  return withWorkspace(ctx, async (tx) => {
-    const { project, issue } = await findIssue(tx, ctx, key);
-    requirePermission(ctx, 'comment.create', project);
-    if (issue.archivedAt || project.archivedAt) {
-      throw conflict('issue_archived', 'This is archived. Restore it before commenting.');
-    }
-    const [comment] = await tx
-      .insert(comments)
-      .values({
-        workspaceId: ctx.workspaceId,
-        issueId: issue.id,
-        authorId: ctx.userId,
-        accessTokenId: ctx.accessTokenId,
-        body,
-      })
-      .returning();
-    await record(tx, ctx, {
-      projectId: project.id,
+export const addComment = (ctx: Ctx, key: string, body: string) =>
+  withWorkspace(ctx, (tx) => commentIn(tx, ctx, key, body));
+
+export async function commentIn(tx: Tx, ctx: Ctx, key: string, body: string) {
+  const { project, issue } = await findIssue(tx, ctx, key);
+  requirePermission(ctx, 'comment.create', project);
+  if (issue.archivedAt || project.archivedAt) {
+    throw conflict('issue_archived', 'This is archived. Restore it before commenting.');
+  }
+  const [comment] = await tx
+    .insert(comments)
+    .values({
+      workspaceId: ctx.workspaceId,
       issueId: issue.id,
-      action: 'comment.added',
-      newValue: { commentId: comment!.id },
-    });
-    return showComment(ctx, comment!, await me(tx, ctx));
+      authorId: ctx.userId,
+      accessTokenId: ctx.accessTokenId,
+      body,
+    })
+    .returning();
+  await record(tx, ctx, {
+    projectId: project.id,
+    issueId: issue.id,
+    action: 'comment.added',
+    newValue: { commentId: comment!.id },
   });
+  return showComment(ctx, comment!, await me(tx, ctx));
 }
 
 async function findOwnComment(tx: Tx, ctx: Ctx, id: string) {

@@ -7,6 +7,7 @@ export class RateLimit {
   constructor(
     private readonly max: number,
     private readonly windowMs: number,
+    private readonly message?: string,
   ) {}
 
   /** Refuses when the limit is already reached. Doesn't count. */
@@ -16,7 +17,7 @@ export class RateLimit {
     if (entry.resetAt <= Date.now()) {
       this.hits.delete(key);
     } else if (entry.count >= this.max) {
-      throw tooMany(Math.ceil((entry.resetAt - Date.now()) / 1000));
+      throw tooMany(Math.ceil((entry.resetAt - Date.now()) / 1000), this.message);
     }
   }
 
@@ -42,7 +43,8 @@ export class RateLimit {
   }
 }
 
-const quarterHour = 15 * 60 * 1000;
+const minute = 60 * 1000;
+const quarterHour = 15 * minute;
 
 export const limits = {
   passwordByAccount: new RateLimit(10, quarterHour),
@@ -50,6 +52,17 @@ export const limits = {
   resetByAccount: new RateLimit(3, quarterHour),
   resetByAddress: new RateLimit(20, quarterHour),
   linkByAddress: new RateLimit(60, quarterHour),
+  /** For each access token. */
+  claudeCalls: new RateLimit(
+    120,
+    minute,
+    'Kaj allows 120 calls a minute. Wait a minute, then go on.',
+  ),
+  claudeChanges: new RateLimit(
+    30,
+    minute,
+    'Kaj allows 30 changes a minute. Wait a minute, then go on. One call can create or update up to 50 issues.',
+  ),
 };
 
 export const clearLimits = () => Object.values(limits).forEach((limit) => limit.clear());

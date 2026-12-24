@@ -24,10 +24,10 @@ export const invalid = (fields: Record<string, string>) =>
     fields,
   });
 
-export const tooMany = (seconds: number) =>
-  new AppError(429, 'too_many_attempts', 'Too many attempts. Wait a few minutes, then try again.', {
-    retryAfterSeconds: seconds,
-  });
+export const tooMany = (
+  seconds: number,
+  message = 'Too many attempts. Wait a few minutes, then try again.',
+) => new AppError(429, 'too_many_attempts', message, { retryAfterSeconds: seconds });
 
 /** The name of the unique rule that an insert or update broke, if that is what went wrong. */
 export function brokenUniqueRule(error: unknown): string | undefined {

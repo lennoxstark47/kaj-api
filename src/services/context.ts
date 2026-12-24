@@ -10,7 +10,7 @@ export type Ctx = {
   workspaceSlug: string;
   userId: string;
   workspaceRole: WorkspaceRole;
-  /** Set when the request came through Claude (phase 3). */
+  /** Set when the request came through Claude. */
   accessTokenId: string | null;
   requestId: string;
 };

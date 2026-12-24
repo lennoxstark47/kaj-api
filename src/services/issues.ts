@@ -190,58 +190,67 @@ async function setLabels(tx: Tx, ctx: Ctx, projectId: string, issueId: string, n
   };
 }
 
+export type NewIssue = Omit<z.infer<typeof createIssueBody>, 'project'>;
+export type IssueChanges = Omit<z.infer<typeof updateIssueBody>, 'version'>;
+
 export async function createIssue(ctx: Ctx, input: z.infer<typeof createIssueBody>) {
   return withWorkspace(ctx, async (tx) => {
     const project = await findProject(tx, ctx, input.project, { lock: true });
-    requirePermission(ctx, 'issue.write', project);
-    requireOpenProject(project);
-    const status = input.statusId
-      ? await findStatus(tx, project, input.statusId)
-      : await firstStatus(tx, project);
-    if (input.assigneeId) await findAssignee(tx, project, input.assigneeId);
-    const parent = input.parent ? await findParent(tx, project, input.parent) : null;
-    requireNesting(input.type, parent);
-
-    const [counter] = await tx
-      .update(projects)
-      .set({ nextIssueNumber: sql`${projects.nextIssueNumber} + 1` })
-      .where(eq(projects.id, project.id))
-      .returning({ next: projects.nextIssueNumber });
-    const [last] = await tx
-      .select({ rank: issues.rank })
-      .from(issues)
-      .where(eq(issues.projectId, project.id))
-      .orderBy(desc(issues.rank))
-      .limit(1);
-    const [issue] = await tx
-      .insert(issues)
-      .values({
-        workspaceId: ctx.workspaceId,
-        projectId: project.id,
-        number: counter!.next - 1,
-        type: input.type,
-        title: input.title,
-        description: input.description ?? '',
-        statusId: status.id,
-        priority: input.priority ?? 'medium',
-        points: input.points ?? null,
-        dueOn: input.dueOn ?? null,
-        assigneeId: input.assigneeId ?? null,
-        reporterId: ctx.userId,
-        parentId: parent?.id ?? null,
-        rank: generateKeyBetween(last?.rank ?? null, null),
-        completedAt: status.category === 'done' ? new Date() : null,
-      })
-      .returning();
-    if (input.labels) await setLabels(tx, ctx, project.id, issue!.id, input.labels);
-    await record(tx, ctx, {
-      projectId: project.id,
-      issueId: issue!.id,
-      action: 'issue.created',
-      newValue: { type: input.type, title: input.title },
-    });
-    return describeIssue(tx, ctx, project, issue!.id);
+    const id = await createIn(tx, ctx, project, input);
+    return describeIssue(tx, ctx, project, id);
   });
+}
+
+/** The project must be locked. Returns the new issue's id. */
+export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: NewIssue) {
+  requirePermission(ctx, 'issue.write', project);
+  requireOpenProject(project);
+  const status = input.statusId
+    ? await findStatus(tx, project, input.statusId)
+    : await firstStatus(tx, project);
+  if (input.assigneeId) await findAssignee(tx, project, input.assigneeId);
+  const parent = input.parent ? await findParent(tx, project, input.parent) : null;
+  requireNesting(input.type, parent);
+
+  const [counter] = await tx
+    .update(projects)
+    .set({ nextIssueNumber: sql`${projects.nextIssueNumber} + 1` })
+    .where(eq(projects.id, project.id))
+    .returning({ next: projects.nextIssueNumber });
+  const [last] = await tx
+    .select({ rank: issues.rank })
+    .from(issues)
+    .where(eq(issues.projectId, project.id))
+    .orderBy(desc(issues.rank))
+    .limit(1);
+  const [issue] = await tx
+    .insert(issues)
+    .values({
+      workspaceId: ctx.workspaceId,
+      projectId: project.id,
+      number: counter!.next - 1,
+      type: input.type,
+      title: input.title,
+      description: input.description ?? '',
+      statusId: status.id,
+      priority: input.priority ?? 'medium',
+      points: input.points ?? null,
+      dueOn: input.dueOn ?? null,
+      assigneeId: input.assigneeId ?? null,
+      reporterId: ctx.userId,
+      parentId: parent?.id ?? null,
+      rank: generateKeyBetween(last?.rank ?? null, null),
+      completedAt: status.category === 'done' ? new Date() : null,
+    })
+    .returning();
+  if (input.labels) await setLabels(tx, ctx, project.id, issue!.id, input.labels);
+  await record(tx, ctx, {
+    projectId: project.id,
+    issueId: issue!.id,
+    action: 'issue.created',
+    newValue: { type: input.type, title: input.title },
+  });
+  return issue!.id;
 }
 
 async function findParent(tx: Tx, project: FoundProject, key: string) {
@@ -255,64 +264,72 @@ type Change = { field: string; oldValue: unknown; newValue: unknown };
 export async function updateIssue(
   ctx: Ctx,
   key: string,
-  { version, ...input }: Omit<z.infer<typeof updateIssueBody>, 'version'> & { version?: number },
+  { version, ...input }: IssueChanges & { version?: number },
 ) {
-  return withWorkspace(ctx, async (tx) => {
-    const found = await openForChange(tx, ctx, key);
-    const { project, issue } = found;
-    await requireCurrent(tx, ctx, found, version);
-    const before = await describeIssue(tx, ctx, project, issue.id);
-    const changes: Change[] = [];
-    const set: Partial<typeof issues.$inferInsert> = {};
+  return withWorkspace(ctx, (tx) => updateIn(tx, ctx, key, input, version));
+}
 
-    for (const field of ['title', 'description', 'priority', 'points', 'dueOn'] as const) {
-      const value = input[field];
-      if (value === undefined || value === issue[field]) continue;
-      Object.assign(set, { [field]: value });
-      changes.push({ field, oldValue: issue[field], newValue: value });
-    }
+export async function updateIn(
+  tx: Tx,
+  ctx: Ctx,
+  key: string,
+  input: IssueChanges,
+  version?: number,
+) {
+  const found = await openForChange(tx, ctx, key);
+  const { project, issue } = found;
+  await requireCurrent(tx, ctx, found, version);
+  const before = await describeIssue(tx, ctx, project, issue.id);
+  const changes: Change[] = [];
+  const set: Partial<typeof issues.$inferInsert> = {};
 
-    const type = input.type ?? issue.type;
-    let parent: ParentRow | null = null;
-    if (input.parent) parent = await findParent(tx, project, input.parent);
-    else if (input.parent === undefined && issue.parentId) {
-      [parent = null] = await tx.select().from(issues).where(eq(issues.id, issue.parentId));
-    }
-    if (type !== issue.type || (parent?.id ?? null) !== issue.parentId) {
-      requireNesting(type, parent);
-      if (type !== issue.type) {
-        await requireChildrenFit(tx, issue, type);
-        set.type = type;
-        changes.push({ field: 'type', oldValue: issue.type, newValue: type });
-      }
-      if ((parent?.id ?? null) !== issue.parentId) {
-        set.parentId = parent?.id ?? null;
-        changes.push({
-          field: 'parent',
-          oldValue: before.parent && { key: before.parent.key, title: before.parent.title },
-          newValue: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
-        });
-      }
-    }
+  for (const field of ['title', 'description', 'priority', 'points', 'dueOn'] as const) {
+    const value = input[field];
+    if (value === undefined || value === issue[field]) continue;
+    Object.assign(set, { [field]: value });
+    changes.push({ field, oldValue: issue[field], newValue: value });
+  }
 
-    if (input.statusId !== undefined && input.statusId !== issue.statusId) {
-      changes.push(await changeStatus(tx, project, before, input.statusId, set));
+  const type = input.type ?? issue.type;
+  let parent: ParentRow | null = null;
+  if (input.parent) parent = await findParent(tx, project, input.parent);
+  else if (input.parent === undefined && issue.parentId) {
+    [parent = null] = await tx.select().from(issues).where(eq(issues.id, issue.parentId));
+  }
+  if (type !== issue.type || (parent?.id ?? null) !== issue.parentId) {
+    requireNesting(type, parent);
+    if (type !== issue.type) {
+      await requireChildrenFit(tx, issue, type);
+      set.type = type;
+      changes.push({ field: 'type', oldValue: issue.type, newValue: type });
     }
-    if (input.assigneeId !== undefined && input.assigneeId !== issue.assigneeId) {
-      const assignee = input.assigneeId && (await findAssignee(tx, project, input.assigneeId));
-      set.assigneeId = input.assigneeId;
-      changes.push({ field: 'assignee', oldValue: before.assignee, newValue: assignee });
+    if ((parent?.id ?? null) !== issue.parentId) {
+      set.parentId = parent?.id ?? null;
+      changes.push({
+        field: 'parent',
+        oldValue: before.parent && { key: before.parent.key, title: before.parent.title },
+        newValue: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
+      });
     }
-    if (input.labels) {
-      const result = await setLabels(tx, ctx, project.id, issue.id, input.labels);
-      if (result.changed) {
-        changes.push({ field: 'labels', oldValue: result.before, newValue: result.after });
-      }
+  }
+
+  if (input.statusId !== undefined && input.statusId !== issue.statusId) {
+    changes.push(await changeStatus(tx, project, before, input.statusId, set));
+  }
+  if (input.assigneeId !== undefined && input.assigneeId !== issue.assigneeId) {
+    const assignee = input.assigneeId && (await findAssignee(tx, project, input.assigneeId));
+    set.assigneeId = input.assigneeId;
+    changes.push({ field: 'assignee', oldValue: before.assignee, newValue: assignee });
+  }
+  if (input.labels) {
+    const result = await setLabels(tx, ctx, project.id, issue.id, input.labels);
+    if (result.changed) {
+      changes.push({ field: 'labels', oldValue: result.before, newValue: result.after });
     }
-    if (changes.length === 0) return before;
-    await save(tx, ctx, issue, set, changes);
-    return describeIssue(tx, ctx, project, issue.id);
-  });
+  }
+  if (changes.length === 0) return before;
+  await save(tx, ctx, issue, set, changes);
+  return describeIssue(tx, ctx, project, issue.id);
 }
 
 type Before = Awaited<ReturnType<typeof describeIssue>>;
@@ -438,49 +455,51 @@ async function setArchived(
 }
 
 /** Subtasks go with their parent, because nothing would show them without it. */
-export async function archiveIssue(ctx: Ctx, key: string) {
-  return withWorkspace(ctx, async (tx) => {
-    const { project, issue } = await openForChange(tx, ctx, key);
-    if (!issue.archivedAt) {
-      const subtasks = await tx
-        .select()
-        .from(issues)
-        .where(
-          and(eq(issues.parentId, issue.id), eq(issues.type, 'subtask'), isNull(issues.archivedAt)),
-        );
-      await setArchived(tx, ctx, [issue, ...subtasks], new Date());
-    }
-    return describeIssue(tx, ctx, project, issue.id);
-  });
+export const archiveIssue = (ctx: Ctx, key: string) =>
+  withWorkspace(ctx, (tx) => archiveIn(tx, ctx, key));
+
+export async function archiveIn(tx: Tx, ctx: Ctx, key: string) {
+  const { project, issue } = await openForChange(tx, ctx, key);
+  if (!issue.archivedAt) {
+    const subtasks = await tx
+      .select()
+      .from(issues)
+      .where(
+        and(eq(issues.parentId, issue.id), eq(issues.type, 'subtask'), isNull(issues.archivedAt)),
+      );
+    await setArchived(tx, ctx, [issue, ...subtasks], new Date());
+  }
+  return describeIssue(tx, ctx, project, issue.id);
 }
 
 /** Also restores the subtasks archived in the same step, but not those archived before it. */
-export async function restoreIssue(ctx: Ctx, key: string) {
-  return withWorkspace(ctx, async (tx) => {
-    const { project, issue } = await openForChange(tx, ctx, key);
-    if (issue.archivedAt) {
-      if (issue.type === 'subtask') {
-        const [parent] = await tx.select().from(issues).where(eq(issues.id, issue.parentId!));
-        if (parent!.archivedAt) {
-          const parentKey = `${project.key}-${parent!.number}`;
-          throw conflict(
-            'parent_archived',
-            `Its parent ${parentKey} is archived. Restore that first.`,
-          );
-        }
-      }
-      const subtasks = await tx
-        .select()
-        .from(issues)
-        .where(
-          and(
-            eq(issues.parentId, issue.id),
-            eq(issues.type, 'subtask'),
-            eq(issues.archivedAt, issue.archivedAt),
-          ),
+export const restoreIssue = (ctx: Ctx, key: string) =>
+  withWorkspace(ctx, (tx) => restoreIn(tx, ctx, key));
+
+export async function restoreIn(tx: Tx, ctx: Ctx, key: string) {
+  const { project, issue } = await openForChange(tx, ctx, key);
+  if (issue.archivedAt) {
+    if (issue.type === 'subtask') {
+      const [parent] = await tx.select().from(issues).where(eq(issues.id, issue.parentId!));
+      if (parent!.archivedAt) {
+        const parentKey = `${project.key}-${parent!.number}`;
+        throw conflict(
+          'parent_archived',
+          `Its parent ${parentKey} is archived. Restore that first.`,
         );
-      await setArchived(tx, ctx, [issue, ...subtasks], null);
+      }
     }
-    return describeIssue(tx, ctx, project, issue.id);
-  });
+    const subtasks = await tx
+      .select()
+      .from(issues)
+      .where(
+        and(
+          eq(issues.parentId, issue.id),
+          eq(issues.type, 'subtask'),
+          eq(issues.archivedAt, issue.archivedAt),
+        ),
+      );
+    await setArchived(tx, ctx, [issue, ...subtasks], null);
+  }
+  return describeIssue(tx, ctx, project, issue.id);
 }

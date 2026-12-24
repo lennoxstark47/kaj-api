@@ -12,6 +12,7 @@ const workspacePermissions = {
   'people.view': ['member', 'admin'],
   'project.create': ['member', 'admin'],
   'people.manage': ['admin'],
+  'token.manage_own': ['member', 'admin'],
   'workspace.rename': ['admin'],
   'workspace.export': ['admin'],
   'workspace.mcp': ['admin'],
@@ -72,6 +73,23 @@ export function requirePermission(ctx: Person, permission: Permission, project?:
   if (!can(ctx, permission as ProjectPermission, project as ProjectAccess)) {
     throw forbidden(permission);
   }
+}
+
+const roleNames: Record<string, string> = {
+  viewer: 'viewer',
+  developer: 'developer',
+  manager: 'project manager',
+  member: 'workspace member',
+  admin: 'workspace admin',
+};
+
+/** Who a permission is for, such as "developer or project manager", to say in an error. */
+export function whoMay(permission: string) {
+  const all: Record<string, readonly string[]> = { ...workspacePermissions, ...projectPermissions };
+  const roles = (Object.hasOwn(all, permission) ? all[permission]! : []).filter(
+    (role) => role in roleNames,
+  );
+  return roles.map((role) => roleNames[role]!).join(' or ');
 }
 
 export const workspacePermissionNames = Object.keys(workspacePermissions) as WorkspacePermission[];
