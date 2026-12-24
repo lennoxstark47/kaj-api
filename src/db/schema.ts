@@ -384,7 +384,6 @@ export const sprintDays = pgTable(
   ],
 );
 
-/** estimate_minutes joins in phase 5. */
 export const issues = pgTable(
   'issues',
   {
@@ -401,6 +400,7 @@ export const issues = pgTable(
       .notNull()
       .default('medium'),
     points: integer('points'),
+    estimateMinutes: integer('estimate_minutes'),
     dueOn: date('due_on', { mode: 'string' }),
     assigneeId: uuid('assignee_id'),
     reporterId: uuid('reporter_id').notNull(),
@@ -456,6 +456,7 @@ export const issues = pgTable(
     check('issues_type', sql`type in ('epic', 'story', 'task', 'bug', 'subtask')`),
     check('issues_priority', sql`priority in ('urgent', 'high', 'medium', 'low')`),
     check('issues_points', sql`points >= 0`),
+    check('issues_estimate', sql`estimate_minutes > 0`),
     // The parent's own type is checked in the service.
     check(
       'issues_nesting',
@@ -522,6 +523,99 @@ export const comments = pgTable(
       foreignColumns: [accessTokens.workspaceId, accessTokens.id],
     }),
     inWorkspace(),
+  ],
+);
+
+/**
+ * Time one person spent on an issue on one day. Read it only through visibleTime() in time-access.ts,
+ * because a project may keep it private.
+ */
+export const timeEntries = pgTable(
+  'time_entries',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    minutes: integer('minutes').notNull(),
+    workedOn: date('worked_on', { mode: 'string' }).notNull(),
+    note: text('note').notNull().default(''),
+    /** Set when it was logged through Claude. */
+    accessTokenId: uuid('access_token_id'),
+    /** Who changed or removed it last. */
+    updatedBy: uuid('updated_by'),
+    removedAt: at('removed_at'),
+  },
+  (t) => [
+    index('time_entries_issue').on(t.issueId),
+    index('time_entries_person').on(t.workspaceId, t.userId, t.workedOn),
+    foreignKey({
+      name: 'time_entries_issue_link',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    foreignKey({
+      name: 'time_entries_person_link',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'time_entries_updated_by',
+      columns: [t.workspaceId, t.updatedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'time_entries_token',
+      columns: [t.workspaceId, t.accessTokenId],
+      foreignColumns: [accessTokens.workspaceId, accessTokens.id],
+    }),
+    inWorkspace(),
+    check('time_entries_minutes', sql`minutes between 1 and 1440`),
+  ],
+);
+
+/** One person's week in one project, when the project approves timesheets. No row means open. */
+export const timesheets = pgTable(
+  'timesheets',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    /** Always a Monday. */
+    weekStart: date('week_start', { mode: 'string' }).notNull(),
+    status: text('status', { enum: ['open', 'submitted', 'approved', 'returned'] }).notNull(),
+    submittedAt: at('submitted_at'),
+    /** Who approved, returned or reopened it. */
+    decidedBy: uuid('decided_by'),
+    decidedAt: at('decided_at'),
+    reason: text('reason'),
+  },
+  (t) => [
+    unique('timesheets_project_person_week').on(t.projectId, t.userId, t.weekStart),
+    foreignKey({
+      name: 'timesheets_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'timesheets_person',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'timesheets_decided_by',
+      columns: [t.workspaceId, t.decidedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('timesheets_status', sql`status in ('open', 'submitted', 'approved', 'returned')`),
+    check('timesheets_monday', sql`extract(isodow from week_start) = 1`),
+    check('timesheets_not_own', sql`decided_by <> user_id`),
+    check('timesheets_decided', sql`status <> 'approved' or decided_by is not null`),
+    check('timesheets_reason', sql`status <> 'returned' or reason is not null`),
   ],
 );
 

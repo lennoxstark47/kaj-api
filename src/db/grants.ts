@@ -17,6 +17,8 @@ const tablePrivileges: Record<string, string> = {
   issues: 'select, insert, update',
   issue_labels: 'select, insert, delete',
   comments: 'select, insert, update',
+  time_entries: 'select, insert, update',
+  timesheets: 'select, insert, update',
   access_tokens:
     'select (id, created_at, workspace_id, user_id, name, client_label, scopes, last_used_at, expires_at, revoked_at), insert, update (revoked_at)',
   request_keys: 'select, insert, delete',

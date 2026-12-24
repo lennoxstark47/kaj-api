@@ -21,6 +21,12 @@ beforeAll(async () => {
     const planned = { name: 'Sprint 1', endsOn: '2099-01-01' };
     const sprint = await world.manager.post(`${world.base}/projects/MED/sprints`, planned);
     await world.manager.post(`${world.base}/sprints/${sprint.body.id}/start`).expect(200);
+    await world.manager.post(`${world.base}/issues/MED-1/time`, { minutes: 30 }).expect(201);
+    await asOwner(
+      `insert into timesheets (workspace_id, project_id, user_id, week_start, status)
+       values ($1, $2, $3, '2026-12-14', 'submitted')`,
+      [world.workspaceId, world.projectId, world.manager.id],
+    );
     const token = await newAccessToken(world.manager, world);
     await asOwner(
       `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
@@ -50,6 +56,8 @@ const tenantTables = [
   'request_keys',
   'sprints',
   'sprint_days',
+  'time_entries',
+  'timesheets',
 ];
 
 /** The database's own message. Drizzle wraps it. */
@@ -170,6 +178,8 @@ describe('row-level security', () => {
     ['erase a comment', sql`delete from comments`],
     ['erase a sprint', sql`delete from sprints`],
     ['erase daily figures', sql`delete from sprint_days`],
+    ['erase time', sql`delete from time_entries`],
+    ['erase a timesheet', sql`delete from timesheets`],
     ['turn the policies off', sql`alter table projects disable row level security`],
   ])("the app's user can't %s", async (_what, query) => {
     expect(await failure(database().execute(query))).toMatch(/permission denied|must be owner/);

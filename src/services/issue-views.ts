@@ -18,6 +18,7 @@ import { notFound } from './errors.js';
 import { permissionsInProject } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
 import { summarise } from './sprint-views.js';
+import { timeOnIssue, visibleHistory } from './time-access.js';
 
 export type IssueRow = typeof issues.$inferSelect;
 
@@ -28,7 +29,12 @@ export function readKey(key: string) {
 }
 
 /** The issue and its project, or "not found" if you can't know it exists. */
-export async function findIssue(tx: Tx, ctx: Ctx, key: string, options: { lock?: boolean } = {}) {
+export async function findIssue(
+  tx: Tx,
+  ctx: Ctx,
+  key: string,
+  options: { lock?: boolean | 'share' } = {},
+) {
   const wanted = readKey(key);
   if (!wanted) throw notFound('This issue');
   const project = await findProject(tx, ctx, wanted.project, { ...options, what: 'This issue' });
@@ -114,7 +120,8 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     })
     .from(activity)
     .innerJoin(users, eq(users.id, activity.actorId))
-    .where(eq(activity.issueId, issueId))
+    // Not everyone may know that someone logged time.
+    .where(and(eq(activity.issueId, issueId), sql`${activity.action} not like 'time.%'`))
     .orderBy(desc(activity.createdAt))
     .limit(1);
   return {
@@ -127,6 +134,8 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     status: found!.status,
     priority: issue.priority,
     points: issue.points,
+    estimateMinutes: issue.estimateMinutes,
+    time: await timeOnIssue(tx, ctx, project, issueId),
     dueOn: issue.dueOn,
     assignee: found!.assignee,
     reporter: found!.reporter,
@@ -254,7 +263,7 @@ export async function getIssueActivity(
   { show, limit }: z.infer<typeof issueActivityQuery>,
 ) {
   return withWorkspace(ctx, async (tx) => {
-    const { issue } = await findIssue(tx, ctx, key);
+    const { project, issue } = await findIssue(tx, ctx, key);
     const person = { id: users.id, name: users.name };
     const written =
       show === 'history'
@@ -278,6 +287,7 @@ export async function getIssueActivity(
                 eq(activity.issueId, issue.id),
                 // The comment itself shows these.
                 notInArray(activity.action, ['comment.added', 'comment.edited']),
+                visibleHistory(ctx, [project]),
               ),
             )
             .orderBy(desc(activity.createdAt), desc(activity.id))

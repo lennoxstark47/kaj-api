@@ -8,14 +8,20 @@ import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
+import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
+import * as time from '../services/time.js';
+import * as timesheets from '../services/timesheets.js';
 import * as tokens from '../services/tokens.js';
 import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.js';
 
 const keyParam = z.object({ key: z.string() });
 const idParam = z.object({ id: z.uuid() });
 const keyAndIdParams = z.object({ key: z.string(), id: z.uuid() });
+
+const weekParams = z.object({ key: z.string(), week: c.monday });
+const sheetParams = weekParams.extend({ user: z.uuid() });
 
 const showMe = (s: {
   userId: string;
@@ -254,7 +260,7 @@ export const routes: Route[] = [
     '/projects/:key',
     'project.settings',
     {
-      summary: 'Rename, archive or restore a project',
+      summary: 'Rename, archive or restore a project, or change its time settings',
       params: keyParam,
       body: c.updateProjectBody,
       response: c.project,
@@ -511,5 +517,150 @@ export const routes: Route[] = [
     'comment.create',
     { summary: 'Delete your own comment', params: idParam },
     ({ params }, ctx) => comments.deleteComment(ctx, params.id),
+  ),
+
+  // Time
+  workspaceRoute(
+    'get',
+    '/projects/:key/time',
+    'time.log_own',
+    {
+      summary: 'Time in a week, limited to what you may see',
+      params: keyParam,
+      query: c.weekQuery,
+      response: c.timeWeek,
+    },
+    ({ params, query }, ctx) => time.getWeek(ctx, params.key, query),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/time.csv',
+    'time.read_all',
+    {
+      summary: 'Export time with the approval status of each week',
+      params: keyParam,
+      query: c.timeExportQuery,
+      file: true,
+    },
+    ({ params, query }, ctx) => time.exportTime(ctx, params.key, query),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/time',
+    'time.log_own',
+    {
+      summary: 'Log your own time on an issue',
+      params: keyParam,
+      body: c.logTimeBody,
+      response: c.loggedTime,
+      status: 201,
+    },
+    ({ params, body }, ctx) => time.logTime(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'patch',
+    '/time/:id',
+    'time.log_own',
+    {
+      summary: "Change your own time, or correct someone's as a project manager",
+      params: idParam,
+      body: c.updateTimeBody,
+      response: c.loggedTime,
+    },
+    ({ params, body }, ctx) => time.updateTime(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/time/:id',
+    'time.log_own',
+    { summary: 'Remove a time entry. History keeps it', params: idParam },
+    ({ params }, ctx) => time.removeTime(ctx, params.id),
+  ),
+
+  // Timesheets
+  workspaceRoute(
+    'post',
+    '/projects/:key/timesheets/:week/submit',
+    'time.log_own',
+    { summary: 'Submit your own week for approval', params: weekParams },
+    ({ params }, ctx) => timesheets.submitWeek(ctx, params.key, params.week),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/timesheets/:week/withdraw',
+    'time.log_own',
+    { summary: 'Take back your own week before it is approved', params: weekParams },
+    ({ params }, ctx) => timesheets.withdrawWeek(ctx, params.key, params.week),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/timesheets/:week/:user/approve',
+    'timesheet.decide',
+    { summary: "Approve someone else's submitted week", params: sheetParams },
+    ({ params }, ctx) =>
+      timesheets.decideWeek(ctx, params.key, { week: params.week, userId: params.user }, 'approve'),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/timesheets/:week/:user/return',
+    'timesheet.decide',
+    {
+      summary: 'Send a submitted week back with a reason',
+      params: sheetParams,
+      body: c.timesheetReasonBody,
+    },
+    ({ params, body }, ctx) =>
+      timesheets.decideWeek(
+        ctx,
+        params.key,
+        { week: params.week, userId: params.user },
+        'return',
+        body.reason,
+      ),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/timesheets/:week/:user/reopen',
+    'timesheet.decide',
+    {
+      summary: 'Open an approved week again with a reason',
+      params: sheetParams,
+      body: c.timesheetReasonBody,
+    },
+    ({ params, body }, ctx) =>
+      timesheets.decideWeek(
+        ctx,
+        params.key,
+        { week: params.week, userId: params.user },
+        'reopen',
+        body.reason,
+      ),
+  ),
+
+  // Reports
+  workspaceRoute(
+    'get',
+    '/projects/:key/reports/:sprint',
+    'report.view',
+    {
+      summary: 'Progress, burndown, status, time, velocity and workload of a sprint',
+      params: keyParam.extend({ sprint: c.sprintChoice }),
+      query: c.reportQuery,
+      response: c.report,
+    },
+    ({ params, query }, ctx) =>
+      reports.getReport(ctx, params.key, { sprint: params.sprint, ...query }),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/report.csv',
+    'report.view',
+    {
+      summary: "Export a sprint's issues with points and time",
+      params: keyParam,
+      query: c.reportExportQuery,
+      file: true,
+    },
+    ({ params, query }, ctx) => reports.exportReport(ctx, params.key, query),
   ),
 ];

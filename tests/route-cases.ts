@@ -62,6 +62,31 @@ async function newComment(world: World) {
   return `${world.base}/comments/${(body as { id: string }).id}`;
 }
 
+/** Time the developer logged. */
+export async function newEntry(world: World) {
+  const { key } = await newIssue(world);
+  const { body } = await world.developer
+    .post(`${world.base}/issues/${key}/time`, { minutes: 90 })
+    .expect(201);
+  return `${world.base}/time/${(body as { entry: { id: string } }).entry.id}`;
+}
+
+let weeks = 0;
+/** A week in the past that no other case uses, submitted by the developer unless told otherwise. */
+export async function newSheet(
+  world: World,
+  state: 'open' | 'submitted' | 'approved' = 'submitted',
+) {
+  const monday = new Date(Date.UTC(2020, 0, 6 + 7 * (weeks += 1))).toISOString().slice(0, 10);
+  const path = `${world.base}/projects/MED/timesheets/${monday}`;
+  await world.manager.patch(`${world.base}/projects/MED`, { timesheetApproval: true }).expect(200);
+  if (state !== 'open') await world.developer.post(`${path}/submit`).expect(204);
+  if (state === 'approved') {
+    await world.manager.post(`${path}/${world.developer.id}/approve`).expect(204);
+  }
+  return { monday, path, theirs: `${path}/${world.developer.id}` };
+}
+
 let planned = 0;
 /** A sprint made for this case. Only one can be active, so an earlier one is completed first. */
 export async function newSprint(world: World, start = false) {
@@ -297,5 +322,66 @@ export const workspaceRoutes: Record<string, RouteCase> = {
   'DELETE /comments/:id': {
     request: async (w) => ({ path: await newComment(w) }),
     expect: { ...everyone(403), member: 404, developer: 204 },
+  },
+  'GET /projects/:key/time': {
+    request: (w) => ({ path: `${w.base}/projects/MED/time` }),
+    expect: issueWriters(200),
+  },
+  'GET /projects/:key/time.csv': {
+    request: (w) => ({ path: `${w.base}/projects/MED/time.csv?from=2026-12-01&to=2026-12-31` }),
+    expect: projectManagers(200),
+  },
+  'POST /issues/:key/time': {
+    request: async (w) => ({
+      path: `${w.base}/issues/${(await newIssue(w)).key}/time`,
+      body: { minutes: 90, note: 'Pairing' },
+    }),
+    expect: issueWriters(201),
+  },
+  // The developer's own. A viewer can't know that it exists.
+  'PATCH /time/:id': {
+    request: async (w) => ({ path: await newEntry(w), body: { minutes: 60 } }),
+    expect: { ...issueWriters(200), viewer: 404 },
+  },
+  'DELETE /time/:id': {
+    request: async (w) => ({ path: await newEntry(w) }),
+    expect: { ...issueWriters(204), viewer: 404 },
+  },
+  'POST /projects/:key/timesheets/:week/submit': {
+    request: async (w) => ({ path: `${(await newSheet(w, 'open')).path}/submit` }),
+    expect: issueWriters(204),
+  },
+  // The developer submitted it, so nobody else has a week to take back.
+  'POST /projects/:key/timesheets/:week/withdraw': {
+    request: async (w) => ({ path: `${(await newSheet(w)).path}/withdraw` }),
+    expect: { ...issueWriters(409), developer: 204 },
+  },
+  'POST /projects/:key/timesheets/:week/:user/approve': {
+    request: async (w) => ({ path: `${(await newSheet(w)).theirs}/approve` }),
+    expect: projectManagers(204),
+  },
+  'POST /projects/:key/timesheets/:week/:user/return': {
+    request: async (w) => ({
+      path: `${(await newSheet(w)).theirs}/return`,
+      body: { reason: 'Tuesday is missing' },
+    }),
+    expect: projectManagers(204),
+  },
+  'POST /projects/:key/timesheets/:week/:user/reopen': {
+    request: async (w) => ({
+      path: `${(await newSheet(w, 'approved')).theirs}/reopen`,
+      body: { reason: 'Tuesday is missing' },
+    }),
+    expect: projectManagers(204),
+  },
+  'GET /projects/:key/reports/:sprint': {
+    request: (w) => ({ path: `${w.base}/projects/MED/reports/current` }),
+    expect: projectManagers(200),
+  },
+  'GET /projects/:key/report.csv': {
+    request: async (w) => ({
+      path: `${w.base}/projects/MED/report.csv?sprint=${(await newSprint(w)).split('/').at(-1)}`,
+    }),
+    expect: projectManagers(200),
   },
 };

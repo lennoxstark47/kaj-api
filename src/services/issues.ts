@@ -261,6 +261,7 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
       statusId: status.id,
       priority: input.priority ?? 'medium',
       points: input.points ?? null,
+      estimateMinutes: input.estimateMinutes ?? null,
       dueOn: input.dueOn ?? null,
       assigneeId: input.assigneeId ?? null,
       reporterId: ctx.userId,
@@ -311,7 +312,8 @@ export async function updateIn(
   const changes: Change[] = [];
   const set: Partial<typeof issues.$inferInsert> = {};
 
-  for (const field of ['title', 'description', 'priority', 'points', 'dueOn'] as const) {
+  const plain = ['title', 'description', 'priority', 'points', 'estimateMinutes', 'dueOn'] as const;
+  for (const field of plain) {
     const value = input[field];
     if (value === undefined || value === issue[field]) continue;
     Object.assign(set, { [field]: value });

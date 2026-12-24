@@ -11,12 +11,14 @@ type Role = 'admin' | 'member' | 'viewer' | 'developer' | 'manager';
  */
 export type ToolCase = {
   /** Input for project MED, which exists in every test workspace. "own" is an issue made for this. */
-  input: (own: string) => object;
+  input: (own: string, world: World, role: Role) => object | Promise<object>;
   /** Something the input needs, such as an active sprint. */
   arrange?: (world: World) => Promise<unknown>;
   /** Input the tool must refuse, and what the message must say. */
   bad: [object, RegExp];
   expect: Record<Role, 'ok' | 'hidden' | 'forbidden'>;
+  /** What a refusal says, when it isn't only about the role. */
+  forbidden?: RegExp;
 };
 
 const everyone = {
@@ -70,6 +72,17 @@ export const toolCases: Record<string, ToolCase> = {
     bad: [{ project: 'MED', state: 'late' }, /state/],
     expect: projectMembers,
   },
+  list_time: {
+    input: () => ({ project: 'MED', group_by: 'day' }),
+    bad: [{ project: 'MED', from: 'last week' }, /from: Enter a date/],
+    expect: issueWriters,
+  },
+  get_report: {
+    input: () => ({ project: 'MED' }),
+    bad: [{ project: 'MED', sprint: 'Sprint X' }, /"Sprint X" is not a sprint in MED\./],
+    expect: projectManagers,
+    forbidden: /^Reports are for project managers of MED\. You can use `search_issues`/,
+  },
   list_activity: {
     input: () => ({ project: 'MED', since: 'today' }),
     bad: [{ since: 'last tuesday' }, /today, yesterday, a date/],
@@ -97,6 +110,23 @@ export const toolCases: Record<string, ToolCase> = {
     input: (own) => ({ key: own, body: 'Done with the first half.' }),
     bad: [{ key: 'MED-1', body: '  ' }, /Write a comment/],
     expect: projectMembers,
+  },
+  log_time: {
+    input: (own) => ({ key: own, minutes: 90 }),
+    bad: [{ key: 'MED-1' }, /minutes/],
+    expect: issueWriters,
+  },
+  // Each with an entry of their own. Someone who can't log time gets the developer's.
+  update_time: {
+    input: async (own, world, role) => {
+      const person = role === 'manager' || role === 'admin' ? world[role] : world.developer;
+      const { body } = await person
+        .post(`${world.base}/issues/${own}/time`, { minutes: 60 })
+        .expect(201);
+      return { entry: body.entry.id, minutes: 45 };
+    },
+    bad: [{ entry: 'the last one', minutes: 5 }, /entry from list_time/],
+    expect: { ...projectMembers, viewer: 'hidden' },
   },
   create_sprint: {
     input: () => ({ project: 'MED', name: `Plan ${(made += 1)}` }),

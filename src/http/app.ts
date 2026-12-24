@@ -10,7 +10,7 @@ import { AppError, invalid, notFound } from '../services/errors.js';
 import { toAppError } from './errors.js';
 import { log } from './log.js';
 import { mcpRouter } from './mcp.js';
-import type { Route } from './route.js';
+import type { File, Route } from './route.js';
 import { routes as allRoutes } from './routes.js';
 
 const secure = () => config().KAJ_URL.startsWith('https://');
@@ -78,7 +78,10 @@ function handle(route: Route): RequestHandler {
       { session, ctx },
     );
     res.status(route.status);
-    if (route.response) res.json(route.response.parse(result));
+    if (route.file) {
+      const { name, text } = result as File;
+      res.attachment(name).type('text/csv').send(text);
+    } else if (route.response) res.json(route.response.parse(result));
     else res.end();
   };
 }

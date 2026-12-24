@@ -44,6 +44,9 @@ export const visibleProjects = (tx: Tx, ctx: Ctx) =>
       key: projects.key,
       name: projects.name,
       archivedAt: projects.archivedAt,
+      role: projectMembers.role,
+      timeSharedFrom: projects.timeSharedFrom,
+      timesheetApproval: projects.timesheetApproval,
     })
     .from(projects)
     .leftJoin(

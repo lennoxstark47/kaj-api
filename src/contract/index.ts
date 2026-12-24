@@ -55,6 +55,12 @@ const issueFields = z.object({
     .min(0, 'Enter 0 or more')
     .max(999, 'Enter 999 or less')
     .nullable(),
+  /** Hours of work expected, in minutes. Never converted into points. */
+  estimateMinutes: z
+    .int('Enter a time, such as 6h or 1h 30m')
+    .min(1, 'Enter more than 0')
+    .max(60_000, 'Enter 1,000 hours or less')
+    .nullable(),
   dueOn: z.iso.date('Enter a date').nullable(),
   assigneeId: id.nullable(),
   /** An epic for a story, task or bug. A story, task or bug for a subtask. */
@@ -77,6 +83,7 @@ export const issueText = {
   title: issueFields.shape.title,
   description: issueFields.shape.description,
   points: issueFields.shape.points,
+  estimateMinutes: issueFields.shape.estimateMinutes,
   dueOn: issueFields.shape.dueOn,
   label: issueFields.shape.labels.element,
 };
@@ -101,6 +108,44 @@ export const commentBody = z.object({
   body: longText(20_000).refine((text) => text.trim() !== '', 'Write a comment'),
 });
 const calendarDay = z.iso.date('Enter a date');
+const workDay = calendarDay.refine((day) => day >= '2000-01-01', 'Enter a later date');
+const timeFields = z.object({
+  minutes: z
+    .int('Enter a time, such as 1h 30m or 1.5h')
+    .min(1, 'Enter at least a minute')
+    .max(1440, 'Enter 24 hours or less for one day'),
+  workedOn: workDay,
+  note: longText(1_000).overwrite((text) => text.trim()),
+});
+/** The same rules for the tools Claude uses. */
+export const timeText = timeFields.shape;
+/** Without a day it is today, in the workspace's time zone. */
+export const logTimeBody = timeFields.partial({ workedOn: true, note: true });
+export const updateTimeBody = timeFields
+  .partial()
+  .refine((body) => Object.keys(body).length > 0, 'Send something to change');
+/** Said to the person it belongs to, so it can't be empty. */
+export const timesheetReasonBody = z.object({
+  reason: longText(500)
+    .overwrite((text) => text.trim())
+    .min(1, 'Say what needs to change'),
+});
+/** The Monday of a week, in an address. */
+export const monday = workDay.refine((day) => new Date(day).getUTCDay() === 1, 'Use a Monday');
+const whose = z.union([z.literal('me'), id], 'Choose a person');
+/** Any day of the week. Without it, this week. */
+export const weekQuery = z.object({ week: workDay, person: whose }).partial();
+export const timeExportQuery = z.object({ from: workDay, to: workDay, person: id.optional() });
+/** A sprint by id, or "current" for the active one. */
+export const sprintChoice = z.union([z.literal('current'), id]);
+export const reportQuery = z
+  .object({
+    /** Issues assigned to one person, or to nobody. */
+    person: z.union([z.literal('none'), id], 'Choose a person'),
+    epic: issueKey,
+  })
+  .partial();
+export const reportExportQuery = reportQuery.extend({ sprint: sprintChoice });
 const sprintFields = z.object({
   name: z
     .string()
@@ -137,7 +182,9 @@ export const boardQuery = z.object({
 });
 export const projectActivityQuery = z.object({
   by: z.enum(['everyone', 'people', 'claude']).default('everyone'),
-  change: z.enum(['any', 'created', 'status', 'details', 'comments', 'archived']).default('any'),
+  change: z
+    .enum(['any', 'created', 'status', 'details', 'comments', 'archived', 'time'])
+    .default('any'),
   /** How far back to look. Leave out for everything. */
   days: z.coerce.number().int().min(1).max(365).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
@@ -205,7 +252,13 @@ export const createProjectBody = z.object({
     .regex(/^[A-Z][A-Z0-9]{1,9}$/, 'Use 2 to 10 letters or numbers, starting with a letter'),
 });
 export const updateProjectBody = z
-  .object({ name: projectName, archived: z.boolean() })
+  .object({
+    name: projectName,
+    archived: z.boolean(),
+    /** Whether everyone who can log time sees each other's, from now on. */
+    timeShared: z.boolean(),
+    timesheetApproval: z.boolean(),
+  })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Send something to change');
 export const projectMemberBody = z.object({ role: projectRole });
@@ -330,6 +383,20 @@ export const project = z.object({
   statuses: z.array(status),
   epics: z.array(z.object({ key: z.string(), title: z.string() })),
   labels: z.array(z.string()),
+  time: z.object({
+    /** Empty while time is private. */
+    sharedFrom: when.nullable(),
+    approval: z.boolean(),
+  }),
+  /** Someone changed the time settings in the last 30 days, since you joined. Not your own change. */
+  timeNotice: z
+    .object({
+      id,
+      at: when,
+      by: z.string(),
+      changed: z.array(z.enum(['timeShared', 'timesheetApproval'])),
+    })
+    .nullable(),
 });
 /** Set for 24 hours when the latest change came through Claude, until a person changes the issue. */
 const claudeMark = z.object({
@@ -406,6 +473,18 @@ export const issue = z.object({
   status,
   priority,
   points: z.number().nullable(),
+  estimateMinutes: z.number().int().nullable(),
+  /** Time on it and its subtasks. Empty for someone who can't log time. */
+  time: z
+    .object({
+      minutes: z.number().int(),
+      onSubtasks: z.number().int(),
+      /** Only people whose time you may see. */
+      people: z.array(person.extend({ minutes: z.number().int() })),
+      /** The rest of the total. */
+      others: z.number().int(),
+    })
+    .nullable(),
   dueOn: z.string().nullable(),
   assignee: person.nullable(),
   reporter: person,
@@ -473,6 +552,147 @@ export const projectActivity = z.object({
   changes: z.array(change),
   /** Send as "after" for older changes. Empty when there are none. */
   next: id.nullable(),
+});
+export const timeEntry = z.object({
+  id,
+  person,
+  issue: z.object({ key: z.string(), title: z.string(), type: issueType }),
+  minutes: z.number().int(),
+  workedOn: z.string(),
+  note: z.string(),
+  createdAt: when,
+  throughClaude: z.boolean(),
+  own: z.boolean(),
+});
+/** What is logged on the issue now, with its subtasks. */
+export const loggedTime = z.object({
+  entry: timeEntry,
+  logged: z.object({
+    minutes: z.number().int(),
+    estimateMinutes: z.number().int().nullable(),
+  }),
+});
+const sheetStatus = z.enum(['open', 'submitted', 'approved', 'returned']);
+const sheet = z.object({
+  /** "open" is a week that isn't submitted. */
+  status: sheetStatus,
+  submittedAt: when.nullable(),
+  /** Who approved, returned or reopened it, and why. */
+  decidedBy: person.nullable(),
+  decidedAt: when.nullable(),
+  reason: z.string().nullable(),
+});
+/** Minutes from Monday to Sunday. */
+const weekDays = z.array(z.number().int());
+export const timeWeek = z.object({
+  /** The Monday. */
+  week: z.string(),
+  /** In the workspace's time zone. */
+  today: z.string(),
+  /** Whose time you see: your own, what the project shares, or everyone's. */
+  sees: z.enum(['own', 'shared', 'all']),
+  sharedFrom: when.nullable(),
+  /** Whether the project approves timesheets. */
+  approval: z.boolean(),
+  /** You first, then by name. */
+  people: z.array(
+    z.object({
+      person,
+      own: z.boolean(),
+      days: weekDays,
+      minutes: z.number().int(),
+      issues: z.array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          type: issueType,
+          days: weekDays,
+          minutes: z.number().int(),
+        }),
+      ),
+      /** Empty when approval is off, or the week isn't yours to know about. */
+      sheet: sheet.nullable(),
+    }),
+  ),
+  days: weekDays,
+  minutes: z.number().int(),
+  /** Last logged first. */
+  entries: z.array(timeEntry.extend({ canChange: z.boolean() })),
+  /** Who can approve your week: project managers, and workspace admins. */
+  approvers: z.array(person.extend({ manager: z.boolean() })),
+  /** Your weeks that are submitted, returned or reopened, latest first. */
+  ownWeeks: z.array(sheet.extend({ week: z.string(), minutes: z.number().int() })),
+  /** Weeks with timesheets that you can approve or return. */
+  waiting: z.array(z.object({ week: z.string(), count: z.number().int() })),
+});
+const count = z.number().int();
+export const report = z.object({
+  /** Empty when no sprint is active. Only velocity has figures then. */
+  sprint: sprint.nullable(),
+  today: z.string(),
+  progress: z
+    .object({
+      /** The total is empty for part of a completed sprint, because what moved out isn't known. */
+      points: z.object({ total: count.nullable(), done: count }),
+      issues: z.object({ total: count, done: count }),
+      /** These three are about the whole sprint, whatever the filters. Empty before it starts. */
+      left: count.nullable(),
+      plan: count.nullable(),
+      /** Points left above the plan. Negative when ahead. */
+      behind: count.nullable(),
+      minutes: count,
+      estimateMinutes: count,
+      withoutEstimate: count,
+      over: z.array(z.object({ key: z.string(), title: z.string(), minutes: count })),
+    })
+    .nullable(),
+  /** The whole sprint, whatever the filters. */
+  burndown: z
+    .object({
+      planned: count,
+      /** Values are empty for days to come. */
+      days: z.array(
+        z.object({
+          day: z.string(),
+          total: count.nullable(),
+          done: count.nullable(),
+          left: count.nullable(),
+          plan: count,
+        }),
+      ),
+      added: z.object({ onLastDay: count, sinceStart: count }),
+    })
+    .nullable(),
+  status: z.array(status.extend({ issues: count, points: count })),
+  /** Most time first. */
+  time: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      type: issueType,
+      status,
+      assignee: person.nullable(),
+      points: z.number().nullable(),
+      minutes: count,
+      estimateMinutes: count.nullable(),
+    }),
+  ),
+  /** Up to four completed sprints, oldest first. */
+  velocity: z.object({
+    sprints: z.array(z.object({ id, name: z.string(), planned: count, finished: count })),
+    average: z.number().nullable(),
+  }),
+  /** Most open points first. An empty person is unassigned work. */
+  workload: z.array(
+    z.object({
+      person: person.nullable(),
+      openIssues: count,
+      openPoints: count,
+      doneIssues: count,
+      minutes: count,
+      today: count,
+    }),
+  ),
 });
 export const projectMember = z.object({
   id,

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
+import pg from 'pg';
 import type { ProjectRole } from '../src/contract/index.js';
 import { withWorkspace } from '../src/db/client.js';
 import { memberships, users } from '../src/db/schema.js';
@@ -9,10 +10,13 @@ import { setProjectMember } from '../src/services/project-members.js';
 import { addCommentOnce, createIssues, updateIssues } from '../src/services/batches.js';
 import { addComment } from '../src/services/comments.js';
 import { createIssue } from '../src/services/issues.js';
-import { createProject, getProject } from '../src/services/projects.js';
+import { createProject, getProject, updateProject } from '../src/services/projects.js';
 import { clearLimits } from '../src/services/rate-limit.js';
-import { createSprint, startSprint } from '../src/services/sprints.js';
+import { completeSprint, createSprint, startSprint } from '../src/services/sprints.js';
+import { logTime } from '../src/services/time.js';
+import { submitWeek } from '../src/services/timesheets.js';
 import { createToken } from '../src/services/tokens.js';
+import { addDays, mondayOf } from '../src/services/calendar.js';
 import { createWorkspace } from '../src/services/workspace-admin.js';
 
 /** The invented people and projects from the Figma file. Uses the services, so rules and history apply. */
@@ -57,6 +61,8 @@ export async function seed(ownerUrl: string, password: string) {
 
   const project = async (lead: Ctx, name: string, key: string, members: [Ctx, ProjectRole][]) => {
     await createProject(lead, { name, key });
+    // Before anyone joins, so that nobody is greeted by a notice about it.
+    if (key === 'MED') await updateProject(lead, key, { timesheetApproval: true });
     for (const [person, role] of members) await setProjectMember(lead, key, person.userId, role);
   };
   await project(nadia, 'Medicine delivery', 'MED', [
@@ -71,7 +77,9 @@ export async function seed(ownerUrl: string, password: string) {
   ]);
   await project(tom, 'Rider app', 'RID', [[nadia, 'developer']]);
 
-  await medicineIssues({ nadia, arif, priya, tom });
+  await finishedSprints(nadia, ownerUrl);
+  const issues = await medicineIssues({ nadia, arif, priya, tom });
+  await loggedTime({ nadia, arif, priya, tom }, issues, ownerUrl);
   await pharmacyIssues({ nadia, arif, priya, tom });
 
   // A second customer, with a project that has the same key. Priya belongs to both.
@@ -107,6 +115,11 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
   const add = await adder(nadia, 'MED');
   const sprintId = await runningSprint(nadia, 'MED', 'Sprint 6');
   const next = (await createSprint(nadia, 'MED', { name: 'Sprint 7' })).id;
+  const saved = await add(nadia, 'Save more than one delivery address', 'Done', {
+    type: 'story',
+    points: 5,
+    assigneeId: arif.userId,
+  });
   const say = async (key: string, ...lines: [Ctx, string][]) => {
     for (const [by, body] of lines) await addComment(by, key, body);
   };
@@ -120,6 +133,7 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
   const reject = await add(nadia, 'Pharmacist can reject an unreadable prescription', 'Done', {
     type: 'story',
     sprintId,
+    estimateMinutes: 20 * 60,
     parent: prescriptions,
     priority: 'high',
     points: 3,
@@ -128,23 +142,26 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
   for (const title of ['Reason list', 'Tell the customer', 'Keep the photo']) {
     await add(priya, title, 'Done', { type: 'subtask', parent: reject });
   }
-  await add(nadia, 'Reconcile bKash payouts daily', 'Done', {
+  const reconcile = await add(nadia, 'Reconcile bKash payouts daily', 'Done', {
     sprintId,
+    estimateMinutes: 10 * 60,
     parent: payments,
     points: 2,
     assigneeId: tom.userId,
   });
   const limit = await add(nadia, 'Limit how often a sign-in code can be requested', 'In review', {
     sprintId,
+    estimateMinutes: 16 * 60,
     parent: signIn,
     priority: 'high',
     points: 2,
     assigneeId: arif.userId,
   });
   await say(limit, [arif, 'Three codes in ten minutes, then a wait of an hour.']);
-  await add(arif, 'Map pin lands on the wrong side of the road', 'In review', {
+  const pin = await add(arif, 'Map pin lands on the wrong side of the road', 'In review', {
     type: 'bug',
     sprintId,
+    estimateMinutes: 6 * 60,
     parent: tracking,
     points: 1,
     assigneeId: nadia.userId,
@@ -153,6 +170,7 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
   const split = await add(nadia, 'Split one order across two pharmacies', 'In progress', {
     type: 'story',
     sprintId,
+    estimateMinutes: 48 * 60,
     parent: checkout,
     points: 8,
     dueOn: day(5),
@@ -177,6 +195,7 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
   const live = await add(nadia, 'Show rider’s live location on the order page', 'In progress', {
     type: 'story',
     sprintId,
+    estimateMinutes: 32 * 60,
     parent: tracking,
     priority: 'high',
     points: 5,
@@ -190,6 +209,7 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
   const photo = await add(arif, 'Prescription photo upload fails on iOS', 'To do', {
     type: 'bug',
     sprintId,
+    estimateMinutes: 12 * 60,
     parent: prescriptions,
     priority: 'urgent',
     points: 2,
@@ -200,6 +220,7 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
   const delivery = await add(nadia, 'Show delivery window before checkout', 'To do', {
     type: 'story',
     sprintId,
+    estimateMinutes: 16 * 60,
     parent: checkout,
     priority: 'high',
     points: 3,
@@ -254,7 +275,146 @@ async function medicineIssues({ nadia, arif, priya, tom }: People) {
     points: 1,
     assigneeId: priya.userId,
   });
-  await claudeAtWork(priya, split);
+  const claude = await claudeAtWork(priya, split);
+  return { saved, reject, reconcile, limit, pin, split, live, photo, claude };
+}
+
+/** Sprints 2 to 5, so that Reports has something to compare with. Their days can only be written directly. */
+async function finishedSprints(manager: Ctx, ownerUrl: string) {
+  const owner = new pg.Client({ connectionString: ownerUrl });
+  await owner.connect();
+  for (const [index, [planned, finished]] of [
+    [24, 21],
+    [26, 24],
+    [25, 19],
+    [27, 26],
+  ].entries()) {
+    const { id } = await createSprint(manager, 'MED', { name: `Sprint ${index + 2}` });
+    const start = -7 - 14 * (4 - index);
+    await startSprint(manager, id, { startsOn: day(-1), endsOn: day(0) });
+    await completeSprint(manager, id, { moveUnfinishedTo: 'backlog' });
+    await owner.query(
+      `update sprints set starts_on = $2, ends_on = $3, completed_at = $3::date + time '18:00' where id = $1`,
+      [id, day(start), day(start + 13)],
+    );
+    await owner.query('delete from sprint_days where sprint_id = $1', [id]);
+    await owner.query(
+      `insert into sprint_days (workspace_id, sprint_id, day, points_total, points_done)
+       values ($1, $2, $3, $5, 0), ($1, $2, $4, $5, $6)`,
+      [manager.workspaceId, id, day(start), day(start + 13), planned, finished],
+    );
+  }
+  await owner.end();
+}
+
+/** This week and last week as on the Time screens in Figma, up to today. Hours for each day from Monday. */
+async function loggedTime(
+  { nadia, arif, priya, tom }: People,
+  issues: Awaited<ReturnType<typeof medicineIssues>>,
+  ownerUrl: string,
+) {
+  const today = day(0);
+  const monday = mondayOf(today);
+  type Week = [issue: string, hours: number[]][];
+  const { saved, reject, reconcile, limit, pin, split, live, photo } = issues;
+  const lastWeek: [Ctx, Week][] = [
+    [
+      arif,
+      [
+        [saved, [7, 6.5, 7]],
+        [reject, [0, 0, 0, 4, 2]],
+        [split, [0, 0, 0, 2, 2]],
+        [limit, [0, 0, 0, 0, 3]],
+      ],
+    ],
+    [
+      priya,
+      [
+        [saved, [8, 7.5, 7]],
+        [reject, [0, 0, 0, 7, 5]],
+        [split, [0, 0, 0, 0, 2]],
+      ],
+    ],
+    [
+      tom,
+      [
+        [saved, [6, 6.5, 6]],
+        [reconcile, [0, 0, 0, 5.5, 3]],
+        [live, [0, 0, 0, 0, 3.5]],
+      ],
+    ],
+    [
+      nadia,
+      [
+        [saved, [5, 4.5, 5]],
+        [live, [0, 0, 0, 4, 2]],
+        [limit, [0, 0, 0, 0, 3]],
+      ],
+    ],
+  ];
+  const thisWeek: [Ctx, Week][] = [
+    [tom, [[live, [5, 7, 7.5]]]],
+    [
+      nadia,
+      [
+        [pin, [5, 3]],
+        [limit, [0, 3]],
+        [live, [0, 0, 5.5, 2.5]],
+      ],
+    ],
+    [priya, [[split, [8, 7.5, 6, 3.5]]]],
+    [
+      arif,
+      [
+        [reject, [0, 0, 2]],
+        [split, [3, 3, 2]],
+        [limit, [4.5, 3, 4]],
+        [photo, [0, 0, 0, 4]],
+      ],
+    ],
+  ];
+  const notes: Record<string, string> = {
+    [`${live} 2.5`]: 'Reviewed the location updates',
+    [`${split} 3.5`]: 'Two delivery times on the order page',
+    [`${photo} 4`]: 'Traced the failure to HEIC photos',
+    [`${limit} 4`]: 'Lockout after five codes, with tests',
+    [`${split} 2`]: 'Paired on pharmacy matching',
+  };
+  for (const [start, people] of [
+    [addDays(monday, -7), lastWeek],
+    [monday, thisWeek],
+  ] as const) {
+    for (const [person, week] of people) {
+      for (const [issue, hours] of week) {
+        for (const [index, spent] of hours.entries()) {
+          const workedOn = addDays(start, index);
+          if (spent === 0 || workedOn > today) continue;
+          const note = notes[`${issue} ${spent}`] ?? '';
+          const through = person === priya && index === 3 && start === monday;
+          const by = through ? issues.claude() : person;
+          await logTime(by, issue, { minutes: spent * 60, workedOn, note });
+        }
+      }
+    }
+  }
+  for (const person of [arif, priya, nadia]) {
+    await submitWeek(person, 'MED', addDays(monday, -7));
+  }
+  // The points of Sprint 6 on earlier days. Today's were written by the changes above.
+  const owner = new pg.Client({ connectionString: ownerUrl });
+  await owner.connect();
+  for (const [offset, done] of [
+    [-7, 0],
+    [-1, 5],
+  ]) {
+    await owner.query(
+      `insert into sprint_days (workspace_id, sprint_id, day, points_total, points_done)
+       select workspace_id, id, $2, 26, $3 from sprints
+       where name = 'Sprint 6' and workspace_id = $1`,
+      [nadia.workspaceId, day(offset!), done],
+    );
+  }
+  await owner.end();
 }
 
 /** Sprint 4 of Pharmacy portal on Home: 18 of 24 points done. */
@@ -306,6 +466,7 @@ async function claudeAtWork(priya: Ctx, split: string) {
         priority: 'low',
         points: 1,
         sprint: 'Sprint 6',
+        estimateMinutes: 180,
       },
       { title: 'Pay with bKash at the door', type: 'story', parent: 'Payments', points: 5 },
     ],
@@ -315,4 +476,5 @@ async function claudeAtWork(priya: Ctx, split: string) {
     key: split,
     body: 'The order page now reads two delivery times. **Still to do:** the refund for missing items.',
   });
+  return claude;
 }

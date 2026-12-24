@@ -9,6 +9,7 @@ import { invalid } from './errors.js';
 import { findIssue } from './issue-views.js';
 import { findMoment, findPerson, findProjectKey, visibleProjects } from './names.js';
 import { findProject } from './projects.js';
+import { visibleHistory } from './time-access.js';
 
 /* What changed, across issues. The history of one issue for its own screen is in issue-views.ts. */
 
@@ -40,7 +41,8 @@ async function selectChanges(
     .leftJoin(issues, eq(issues.id, activity.issueId))
     .leftJoin(
       about,
-      sql`${activity.action} like 'member.%'
+      // Changes to members, time and timesheets say whose they are.
+      sql`split_part(${activity.action}, '.', 1) in ('member', 'time', 'timesheet')
         and ${about.id} = coalesce(${activity.newValue}->>'userId', ${activity.oldValue}->>'userId')::uuid`,
     )
     .where(
@@ -82,11 +84,12 @@ const through = (by: 'everyone' | 'people' | 'claude') =>
 
 const kinds = {
   any: undefined,
+  time: sql`split_part(${activity.action}, '.', 1) in ('time', 'timesheet')`,
   created: inArray(activity.action, ['issue.created', 'project.created', 'sprint.created']),
   status: and(eq(activity.action, 'issue.updated'), eq(activity.field, 'status')),
   details: or(
     and(eq(activity.action, 'issue.updated'), ne(activity.field, 'status')),
-    eq(activity.action, 'project.renamed'),
+    inArray(activity.action, ['project.renamed', 'project.time_settings']),
     sql`${activity.action} like 'member.%'`,
     inArray(activity.action, ['sprint.updated', 'sprint.started', 'sprint.completed']),
   ),
@@ -103,6 +106,7 @@ export async function getProjectActivity(
     const project = await findProject(tx, ctx, key);
     const where = [
       eq(activity.projectId, project.id),
+      visibleHistory(ctx, [project]),
       through(by),
       kinds[change],
       days ? sql`${activity.createdAt} > now() - make_interval(days => ${days})` : undefined,
@@ -128,13 +132,13 @@ export type ChangeSearch = {
 /** Changes in every project this person can open, by names instead of ids. */
 export async function searchChanges(ctx: Ctx, input: ChangeSearch) {
   return withWorkspace(ctx, async (tx) => {
-    let inside = (await visibleProjects(tx, ctx)).map((project) => project.id);
-    if (input.project) {
-      const key = await findProjectKey(tx, ctx, input.project);
-      inside = [(await findProject(tx, ctx, key)).id];
-    }
+    const inside = input.project
+      ? [await findProject(tx, ctx, await findProjectKey(tx, ctx, input.project))]
+      : await visibleProjects(tx, ctx);
+    const ids = inside.map((project) => project.id);
     const where: (SQL | undefined)[] = [
-      inside.length > 0 ? inArray(activity.projectId, inside) : sql`false`,
+      ids.length > 0 ? inArray(activity.projectId, ids) : sql`false`,
+      visibleHistory(ctx, inside),
       through(input.via === 'claude' ? 'claude' : input.via === 'web' ? 'people' : 'everyone'),
     ];
     if (input.issue) {

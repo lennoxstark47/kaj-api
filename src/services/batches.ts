@@ -32,6 +32,7 @@ type NamedFields = {
   status?: string | undefined;
   priority?: z.infer<typeof priority> | undefined;
   points?: number | null | undefined;
+  estimateMinutes?: number | null | undefined;
   dueOn?: string | null | undefined;
   /** Empty for nobody. */
   assignee?: string | null | undefined;
@@ -167,7 +168,7 @@ async function lastChange(tx: Tx, issueId: string) {
   return `${who} ${last!.action.slice('issue.'.length)} it.`;
 }
 type Name = { name: string };
-const fieldNames: Record<string, string> = { dueOn: 'due date' };
+const fieldNames: Record<string, string> = { dueOn: 'due date', estimateMinutes: 'time estimate' };
 
 export async function updateIssues(
   ctx: Ctx,

@@ -15,7 +15,7 @@ const data = async (world: World) =>
   (await contents(world)).filter((row) => (row as { t: string }).t !== 't');
 
 /** Calls tools as every role, from the wrong workspace, with bad input and with a read-only token. */
-export const toolParts = 2;
+export const toolParts = 3;
 export function checkTools(part: number) {
   const mine = Object.entries(toolCases).filter((_, index) => index % toolParts === part - 1);
   describe.each(mine)('%s', (name, toolCase) => {
@@ -35,7 +35,7 @@ export function checkTools(part: number) {
     });
 
     it.each(roles)('as %s', async (role) => {
-      const input = toolCase.input(await own());
+      const input = await toolCase.input(await own(), world, role);
       await toolCase.arrange?.(world);
       const before = await data(world);
       const answer = await claude[role].use(name, input);
@@ -47,7 +47,9 @@ export function checkTools(part: number) {
       }
       // Hidden must look the same as missing. Forbidden says who could do it.
       expect(answer.error).toMatch(
-        expected === 'hidden' ? /doesn't exist, or you don't have access/ : /needs the role of/,
+        expected === 'hidden'
+          ? /doesn't exist, or you don't have access/
+          : (toolCase.forbidden ?? /needs the role of/),
       );
       expect(await data(world)).toEqual(before);
     });
@@ -65,12 +67,13 @@ export function checkTools(part: number) {
       let key = await own();
       while (Number(key.split('-')[1]) < 5) key = await own();
       await toolCase.arrange?.(world);
+      const input = await toolCase.input(key, world, 'developer');
       const before = await data(world);
-      const answer = await (await claudeOf(other.admin, other)).use(name, toolCase.input(key));
+      const answer = await (await claudeOf(other.admin, other)).use(name, input);
       const text = JSON.stringify(answer.data ?? answer.error);
       expect(text).not.toContain(world.slug);
       expect(text).not.toContain('A task');
-      if (JSON.stringify(toolCase.input(key)).includes(key)) {
+      if (JSON.stringify(input).includes(key) || 'entry' in input) {
         expect(answer.error).toMatch(/doesn't exist/);
       }
       expect(await data(world)).toEqual(before);
@@ -78,7 +81,7 @@ export function checkTools(part: number) {
 
     it('with a read-only token', async () => {
       const reader = await claudeOf(world.manager, world, false);
-      const input = toolCase.input(await own());
+      const input = await toolCase.input(await own(), world, 'manager');
       await toolCase.arrange?.(world);
       const before = await data(world);
       const answer = await reader.use(name, input);

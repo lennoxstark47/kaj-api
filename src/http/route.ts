@@ -21,7 +21,11 @@ type Shape<P extends Schema, Q extends Schema, B extends Schema, R extends Schem
   /** Leave out for 204. Anything the schema doesn't name is removed from the answer. */
   response?: R;
   status?: number;
+  /** Answers with a CSV file to save, instead of JSON. */
+  file?: true;
 };
+/** What a route with "file" answers. */
+export type File = { name: string; text: string };
 
 export type Call<P extends Schema, Q extends Schema, B extends Schema> = {
   params: Output<P>;
@@ -33,7 +37,7 @@ export type Call<P extends Schema, Q extends Schema, B extends Schema> = {
   cookie: { token: string | undefined; set: (token: string) => void; clear: () => void };
 };
 
-type Answer<R extends Schema> = Promise<R extends z.ZodType ? z.input<R> : void>;
+type Answer<R extends Schema> = Promise<R extends z.ZodType ? z.input<R> : void | File>;
 
 export type Route = {
   method: Method;
@@ -46,6 +50,7 @@ export type Route = {
   body: Schema;
   response: Schema;
   status: number;
+  file: boolean;
   handler: (
     call: Call<z.ZodType, z.ZodType, z.ZodType>,
     who: { session: Session | null; ctx: Ctx | null },
@@ -68,7 +73,8 @@ function build(
     query: shape.query,
     body: shape.body,
     response: shape.response,
-    status: shape.status ?? (shape.response ? 200 : 204),
+    status: shape.status ?? (shape.response || shape.file ? 200 : 204),
+    file: shape.file ?? false,
     handler: handler as Route['handler'],
   };
 }

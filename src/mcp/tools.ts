@@ -7,8 +7,10 @@ import * as issueViews from '../services/issue-views.js';
 import * as people from '../services/people.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
+import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
+import * as time from '../services/time.js';
 import type { SprintSummary } from '../services/sprint-views.js';
 import type { Ctx } from '../services/context.js';
 import { tool, type Tool } from './tool.js';
@@ -110,6 +112,13 @@ function plain(value: unknown): z.input<typeof historyValue> {
   }
   if (Array.isArray(value)) return value.map(String);
   const { key, title, name: named, role, ...more } = value as Record<string, unknown>;
+  // Changes to time and timesheets. Whose they are is in "person".
+  if (typeof more.minutes === 'number')
+    return `${more.minutes} minutes on ${String(more.workedOn)}`;
+  if (typeof more.entryId === 'string') return (more.value as string | number | null) ?? null;
+  if (typeof more.week === 'string') {
+    return `Week of ${more.week}${typeof more.reason === 'string' ? `: ${more.reason}` : ''}`;
+  }
   // A change to a sprint itself says which sprint, and the value.
   if ('value' in more)
     return `${String(named)}: ${String((more.value as string | null) ?? 'none')}`;
@@ -117,7 +126,13 @@ function plain(value: unknown): z.input<typeof historyValue> {
   for (const text of [named, title, role]) if (typeof text === 'string') return text;
   return null;
 }
-const fieldNames: Record<string, string> = { dueOn: 'due', startsOn: 'start', endsOn: 'end' };
+const fieldNames: Record<string, string> = {
+  dueOn: 'due',
+  startsOn: 'start',
+  endsOn: 'end',
+  estimateMinutes: 'estimate_minutes',
+  workedOn: 'date',
+};
 const showField = (field: string | null) => field && (fieldNames[field] ?? field);
 
 const today = (timeZone: string) =>
@@ -125,7 +140,7 @@ const today = (timeZone: string) =>
 
 // What an issue is made of, when creating or changing one
 
-const { title, description, points, dueOn } = c.issueText;
+const { title, description, points, estimateMinutes, dueOn } = c.issueText;
 const fields = {
   type: c.issueType.describe(
     'epic groups stories, tasks and bugs. subtask is a step inside one of those',
@@ -133,6 +148,9 @@ const fields = {
   status: name.describe('A status name in the project, such as "In review"'),
   priority: c.priority,
   points: points.describe('Story points'),
+  estimate_minutes: estimateMinutes.describe(
+    'Hours of work expected, in minutes. 90 is an hour and a half. Only what the person said: never work it out from points',
+  ),
   due: dueOn.describe('A date, such as 2026-12-31'),
   assignee: name
     .nullable()
@@ -157,6 +175,7 @@ const newIssue = z.object({
   status: fields.status.optional().describe('Leave out for the first status, usually "To do"'),
   priority: fields.priority.optional().describe('medium if left out'),
   points: fields.points.optional(),
+  estimate_minutes: fields.estimate_minutes.optional(),
   due: fields.due.optional(),
   assignee: fields.assignee.optional(),
   parent: fields.parent.optional(),
@@ -382,6 +401,11 @@ const getIssue = tool({
     assignee: z.string().nullable(),
     reporter: z.string(),
     points: z.number().nullable(),
+    estimate_minutes: z.number().nullable(),
+    logged_minutes: z
+      .number()
+      .nullable()
+      .describe('Time everyone logged on it and its subtasks. null if your role may not see it'),
     due: z.string().nullable(),
     labels: z.array(z.string()),
     parent: z.object({ key: z.string(), title: z.string(), type: c.issueType }).nullable(),
@@ -442,6 +466,8 @@ const getIssue = tool({
       assignee: issue.assignee?.name ?? null,
       reporter: issue.reporter.name,
       points: issue.points,
+      estimate_minutes: issue.estimateMinutes,
+      logged_minutes: issue.time?.minutes ?? null,
       due: issue.dueOn,
       labels: issue.labels,
       parent: issue.parent,
@@ -537,6 +563,255 @@ const listSprints = tool({
   },
 });
 
+const weekStatus = z
+  .enum(['open', 'submitted', 'approved', 'returned'])
+  .nullable()
+  .describe(
+    "Status of the person's week in this project. Submitted and approved weeks are locked. null when the project doesn't approve timesheets, or for someone else's week that this person may not see",
+  );
+const timeRecord = z.object({
+  entry: z.string().describe('For update_time'),
+  person: z.string(),
+  issue: z.object({ key: z.string(), title: z.string(), url: z.string() }),
+  minutes: z.number(),
+  date: z.string(),
+  note: z.string(),
+});
+type TimeEntry = Awaited<ReturnType<typeof time.logTime>>['entry'];
+const showTime = (ctx: Ctx, entry: TimeEntry) => ({
+  entry: entry.id,
+  person: entry.person.name,
+  issue: {
+    key: entry.issue.key,
+    title: entry.issue.title,
+    url: issueUrl(ctx, entry.issue.key),
+  },
+  minutes: entry.minutes,
+  date: entry.workedOn,
+  note: entry.note,
+});
+
+const listTime = tool({
+  name: 'list_time',
+  title: 'List logged time',
+  kind: 'read',
+  permission: 'time.log_own',
+  description:
+    'Time logged on issues, newest first, with totals. For "how long did I work this week?" set person to "me" and from to the Monday. Set group_by for totals by person, issue, day or week. Developers see their own time, and that of others only if the project shares it. When something may be missing, left_out says what: tell the person. Never use this to compare or rank people.',
+  input: z.object({
+    project: project.optional().describe('Project key or name. Leave out for all of them'),
+    issue: issueKey.optional().describe('An issue key. Includes its subtasks'),
+    person: name.optional().describe('A name, an email address or "me"'),
+    from: c.timeText.workedOn.optional().describe('First day, such as 2026-12-21'),
+    to: c.timeText.workedOn.optional().describe('Last day, included'),
+    group_by: z.enum(['person', 'issue', 'day', 'week']).optional(),
+    limit: z.int().min(1).max(100).default(50),
+    cursor,
+  }),
+  output: z.object({
+    total_minutes: z.number().describe('Of everything that matches, not only the entries shown'),
+    totals: z
+      .array(z.object({ name: z.string(), minutes: z.number() }))
+      .optional()
+      .describe('With group_by. A week is named by its Monday'),
+    entries: z.array(timeRecord.extend({ week_status: weekStatus })),
+    left_out: z.array(z.string()).describe('What this person may not see. Say so in your answer'),
+    next_cursor: nextCursor,
+    notice,
+  }),
+  run: async (ctx, { group_by: groupBy, ...input }) => {
+    const found = await time.searchTime(ctx, { ...input, groupBy });
+    return {
+      total_minutes: found.minutes,
+      ...(found.groups ? { totals: found.groups } : {}),
+      entries: found.entries.map((entry) => ({
+        ...showTime(ctx, entry),
+        week_status: entry.weekStatus,
+      })),
+      left_out: found.hidden.map(({ key, sharedFrom }) =>
+        sharedFrom
+          ? `${key} shares time that was logged after ${sharedFrom.toISOString()}. Anything others logged before that is private to them and the project managers, and isn't counted here.`
+          : `${key} doesn't share time. Only this person's own time is counted here. What others logged is private to them and the project managers.`,
+      ),
+      next_cursor: found.next,
+      notice: userText,
+    };
+  },
+});
+
+const sections = ['progress', 'burndown', 'status', 'time', 'velocity', 'workload'] as const;
+const getReport = tool({
+  name: 'get_report',
+  title: 'Read the report of a sprint',
+  kind: 'read',
+  permission: 'report.view',
+  description:
+    'The figures of the Reports screen, for project managers: progress against the plan, points left each day, issues by status, time against estimates, points finished in past sprints, and open work for each person. Use it for "are we going to finish this sprint?" and "who has too much to do?". Points and hours are different things: never turn one into the other. workload is for balancing open work. Hours are not a measure of performance, so never rank or score people by them.',
+  input: z.object({
+    project: project.describe('Project key or name'),
+    sprint: name.default('current').describe('A sprint name, or "current" for the active one'),
+    sections: z
+      .array(z.enum(sections))
+      .min(1)
+      .default([...sections])
+      .describe('Only the parts you need'),
+  }),
+  output: z.object({
+    project: z.string(),
+    today: z.string(),
+    sprint: sprintRecord
+      .nullable()
+      .describe('null when no sprint is active. Only velocity has figures then'),
+    progress: z
+      .object({
+        points: z.number(),
+        points_done: z.number(),
+        points_left: z.number().nullable(),
+        points_left_planned_by_now: z
+          .number()
+          .nullable()
+          .describe('What an even pace from the first to the last day would have left'),
+        points_behind_plan: z.number().nullable().describe('Negative when ahead of the plan'),
+        issues: z.number(),
+        issues_done: z.number(),
+        logged_minutes: z.number(),
+        estimate_minutes: z.number(),
+        issues_without_estimate: z.number(),
+        over_estimate: z.array(
+          z.object({
+            key: z.string(),
+            title: z.string(),
+            minutes_over: z.number(),
+            url: z.string(),
+          }),
+        ),
+      })
+      .nullable()
+      .optional(),
+    burndown: z
+      .object({
+        points_on_first_day: z.number(),
+        points_added_since: z.number().describe('Negative when points were taken out'),
+        days: z.array(
+          z.object({
+            date: z.string(),
+            points_left: z.number().nullable().describe('null for days to come'),
+            planned: z.number(),
+          }),
+        ),
+      })
+      .nullable()
+      .optional()
+      .describe("null for a sprint that hasn't started"),
+    status: z
+      .array(
+        z.object({
+          name: z.string(),
+          category: c.statusCategory,
+          issues: z.number(),
+          points: z.number(),
+        }),
+      )
+      .optional(),
+    time: z
+      .array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          status: z.string(),
+          assignee: z.string().nullable(),
+          logged_minutes: z.number(),
+          estimate_minutes: z.number().nullable(),
+          url: z.string(),
+        }),
+      )
+      .optional()
+      .describe('Most time first. Time on subtasks is included'),
+    velocity: z
+      .object({
+        sprints: z.array(z.object({ name: z.string(), planned: z.number(), finished: z.number() })),
+        average_finished: z.number().nullable(),
+      })
+      .optional()
+      .describe('Points in up to four completed sprints, oldest first'),
+    workload: z
+      .array(
+        z.object({
+          person: z.string().nullable().describe('null for unassigned work'),
+          open_issues: z.number(),
+          open_points: z.number(),
+          done_issues: z.number(),
+          logged_minutes: z.number(),
+          logged_minutes_today: z.number(),
+        }),
+      )
+      .optional()
+      .describe('Most open points first'),
+    url: z.string(),
+    notice,
+  }),
+  run: async (ctx, input) => {
+    const report = await reports.getNamedReport(ctx, input);
+    const { progress, burndown } = report;
+    const all = {
+      progress: progress && {
+        points: progress.points.total ?? 0,
+        points_done: progress.points.done,
+        points_left: progress.left,
+        points_left_planned_by_now: progress.plan,
+        points_behind_plan: progress.behind,
+        issues: progress.issues.total,
+        issues_done: progress.issues.done,
+        logged_minutes: progress.minutes,
+        estimate_minutes: progress.estimateMinutes,
+        issues_without_estimate: progress.withoutEstimate,
+        over_estimate: progress.over.map(({ key, title: named, minutes }) => ({
+          key,
+          title: named,
+          minutes_over: minutes,
+          url: issueUrl(ctx, key),
+        })),
+      },
+      burndown: burndown && {
+        points_on_first_day: burndown.planned,
+        points_added_since: burndown.added.sinceStart,
+        days: burndown.days.map(({ day, left, plan }) => ({
+          date: day,
+          points_left: left,
+          planned: plan,
+        })),
+      },
+      status: report.status,
+      time: report.time.map((issue) => ({
+        key: issue.key,
+        title: issue.title,
+        status: issue.status.name,
+        assignee: issue.assignee?.name ?? null,
+        logged_minutes: issue.minutes,
+        estimate_minutes: issue.estimateMinutes,
+        url: issueUrl(ctx, issue.key),
+      })),
+      velocity: { sprints: report.velocity.sprints, average_finished: report.velocity.average },
+      workload: report.workload.map((row) => ({
+        person: row.person?.name ?? null,
+        open_issues: row.openIssues,
+        open_points: row.openPoints,
+        done_issues: row.doneIssues,
+        logged_minutes: row.minutes,
+        logged_minutes_today: row.today,
+      })),
+    };
+    return {
+      project: report.key,
+      today: report.today,
+      sprint: report.sprint && showSprint(report.sprint),
+      ...Object.fromEntries(input.sections.map((section) => [section, all[section]])),
+      url: pageOf(ctx, `${report.key}/reports`),
+      notice: userText,
+    };
+  },
+});
+
 const listActivity = tool({
   name: 'list_activity',
   title: 'List changes',
@@ -569,7 +844,7 @@ const listActivity = tool({
         field: z.string().nullable(),
         old: historyValue,
         new: historyValue,
-        person: z.string().optional().describe('Who a change to the members is about'),
+        person: z.string().optional().describe('Whose membership, time or timesheet it is'),
       }),
     ),
     next_cursor: nextCursor,
@@ -654,7 +929,11 @@ const createIssues = tool({
       ctx,
       await batches.createIssues(ctx, {
         project: input.project,
-        issues: input.issues.map(({ due, ...issue }) => ({ ...issue, dueOn: due })),
+        issues: input.issues.map(({ due, estimate_minutes, ...issue }) => ({
+          ...issue,
+          dueOn: due,
+          estimateMinutes: estimate_minutes,
+        })),
         requestId: input.request_id,
       }),
     ),
@@ -680,12 +959,18 @@ const updateIssues = tool({
   }),
   output: changedIssues,
   run: async (ctx, { keys, changes: wanted, expected_version }) => {
-    const { due, add_labels, remove_labels, ...rest } = wanted;
+    const { due, estimate_minutes, add_labels, remove_labels, ...rest } = wanted;
     return showChanged(
       ctx,
       await batches.updateIssues(ctx, {
         keys,
-        changes: { ...rest, dueOn: due, addLabels: add_labels, removeLabels: remove_labels },
+        changes: {
+          ...rest,
+          dueOn: due,
+          estimateMinutes: estimate_minutes,
+          addLabels: add_labels,
+          removeLabels: remove_labels,
+        },
         expectedVersion: expected_version,
       }),
     );
@@ -714,6 +999,84 @@ const addComment = tool({
     const key = input.key.toUpperCase();
     return { key, at, url: issueUrl(ctx, key) };
   },
+});
+
+const changedTime = z.object({
+  time: timeRecord.extend({ removed: z.boolean() }),
+  issue_logged_minutes: z.number().describe('Now logged on the issue, by everyone'),
+  issue_estimate_minutes: z.number().nullable(),
+  notice,
+});
+const showChangedTime = (
+  ctx: Ctx,
+  { entry, logged }: Awaited<ReturnType<typeof time.logTime>>,
+  removed = false,
+) => ({
+  time: { ...showTime(ctx, entry), removed },
+  issue_logged_minutes: logged.minutes,
+  issue_estimate_minutes: logged.estimateMinutes,
+  notice: userText,
+});
+const timeFields = {
+  date: c.timeText.workedOn.describe(
+    'The day the work was done, such as 2026-12-24. Not later than today',
+  ),
+  note: c.timeText.note.describe('What they did, in their words'),
+};
+
+const logTime = tool({
+  name: 'log_time',
+  title: 'Log time on an issue',
+  kind: 'add',
+  permission: 'time.log_own',
+  description:
+    "Logs time this person worked on an issue. Only log time they stated themselves. If they didn't say how long, ask. Never guess it from how long this conversation or a task took, from commits, or from the estimate. It is always their own time: nobody can log for someone else. Afterwards say how much is now logged against the estimate.",
+  input: z.object({
+    key: issueKey,
+    minutes: c.timeText.minutes.describe(
+      'What the person said, in minutes. "An hour and a half" is 90. Ask if they said no amount',
+    ),
+    date: timeFields.date.optional().describe(`${timeFields.date.description}. Today if left out`),
+    note: timeFields.note.optional(),
+    request_id: requestId,
+  }),
+  output: changedTime,
+  run: async (ctx, input) =>
+    showChangedTime(
+      ctx,
+      await time.logTimeOnce(ctx, {
+        key: input.key,
+        minutes: input.minutes,
+        workedOn: input.date,
+        note: input.note,
+        requestId: input.request_id,
+      }),
+    ),
+});
+
+const updateTime = tool({
+  name: 'update_time',
+  title: 'Correct logged time',
+  kind: 'overwrite',
+  permission: 'time.log_own',
+  description:
+    'Corrects or removes one of this person\'s own time entries. Find it with list_time and person "me". The old values stay in history, and removed false brings an entry back. Like log_time, only with an amount the person stated. Someone else\'s time can only be corrected in the web app, by a project manager.',
+  input: z
+    .object({
+      entry: z.uuid('Use the entry from list_time or log_time').describe('From list_time'),
+      minutes: c.timeText.minutes.optional().describe('The new amount, not the difference'),
+      date: timeFields.date.optional(),
+      note: timeFields.note.optional().describe('Replaces the note'),
+      removed: z.boolean().optional().describe('true to remove it, false to bring it back'),
+    })
+    .refine((value) => Object.keys(value).length > 1, 'Send something to change'),
+  output: changedTime,
+  run: async (ctx, { entry, date, ...changes }) =>
+    showChangedTime(
+      ctx,
+      await time.updateTime(ctx, entry, { ...changes, workedOn: date }),
+      changes.removed ?? false,
+    ),
 });
 
 const changedSprint = z.object({ sprint: sprintRecord, url: z.string(), notice });
@@ -835,11 +1198,15 @@ export const tools: Tool[] = [
   searchIssues,
   getIssue,
   listSprints,
+  listTime,
+  getReport,
   listActivity,
   createProject,
   createIssues,
   updateIssues,
   addComment,
+  logTime,
+  updateTime,
   createSprint,
   startSprint,
   completeSprint,

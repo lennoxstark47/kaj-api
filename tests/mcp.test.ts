@@ -268,10 +268,12 @@ describe('the list of tools', () => {
         'search_issues',
         'get_issue',
         'list_sprints',
+        'list_time',
+        'get_report',
         'list_activity',
       ],
-      add: ['create_project', 'create_issues', 'add_comment', 'create_sprint'],
-      overwrite: ['update_issues', 'archive_issues'],
+      add: ['create_project', 'create_issues', 'add_comment', 'log_time', 'create_sprint'],
+      overwrite: ['update_issues', 'update_time', 'archive_issues'],
       advance: ['start_sprint', 'complete_sprint'],
     });
   });
