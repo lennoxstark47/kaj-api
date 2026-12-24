@@ -1,0 +1,5 @@
+dist
+coverage
+src/db/migrations
+openapi.json
+package-lock.json

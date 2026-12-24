@@ -1,0 +1,112 @@
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { ESLint } from 'eslint';
+import { describe, expect, inject, it } from 'vitest';
+import { safeError } from '../src/http/log.js';
+import { openApiDocument } from '../src/http/openapi.js';
+import { routes } from '../src/http/routes.js';
+import { nobody } from './helpers/world.js';
+
+const run = promisify(execFile);
+const tsx = (args: string[], env: Record<string, string> = {}) =>
+  run('node_modules/.bin/tsx', args, {
+    env: {
+      ...process.env,
+      DATABASE_ADMIN_URL: inject('db').owner,
+      DATABASE_URL: inject('db').app,
+      ...env,
+    },
+  }).then(
+    ({ stdout }) => ({ ok: true, out: stdout }),
+    (error: { stdout: string; stderr: string }) => ({
+      ok: false,
+      out: error.stdout + error.stderr,
+    }),
+  );
+
+describe('the lint rule', () => {
+  const problems = async (filePath: string, code: string) => {
+    const [result] = await new ESLint().lintText(code, { filePath });
+    return result!.messages.map((m) => m.ruleId);
+  };
+  it.each([
+    `import pg from 'pg';\nexport default pg;\n`,
+    `import { sql } from 'drizzle-orm';\nexport default sql;\n`,
+    `import { database } from '../db/client.js';\nexport default database;\n`,
+  ])('blocks the database outside services: %s', async (code) => {
+    expect(await problems('src/http/app.ts', code)).toContain('no-restricted-imports');
+    expect(await problems('src/services/auth.ts', code)).not.toContain('no-restricted-imports');
+  });
+});
+
+describe('the server', () => {
+  it("won't start with the owner's database user", async () => {
+    const result = await tsx(['src/server.ts'], {
+      DATABASE_URL: inject('db').owner,
+      LOG_LEVEL: 'info',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.out).toMatch(/will not start/);
+  });
+  it('refuses production without https, and never prints the secret', async () => {
+    const result = await tsx(['src/server.ts'], { NODE_ENV: 'production', LOG_LEVEL: 'info' });
+    expect(result.out).toMatch(/must use https/);
+    expect(result.out).not.toContain(process.env.KAJ_SECRET);
+  });
+});
+
+describe('kaj workspace', () => {
+  it('creates, suspends and reopens a workspace', async () => {
+    const slug = `cli-${randomBytes(5).toString('hex')}`;
+    const email = `${slug}@example.com`;
+    const create = [
+      'src/cli.ts',
+      'workspace',
+      'create',
+      '--slug',
+      slug,
+      '--name',
+      'Cli',
+      '--admin-email',
+      email,
+      '--admin-name',
+      'Ana',
+    ];
+    const created = await tsx(create);
+    const password = /shown once: (\S+)/.exec(created.out)![1]!;
+    const signedIn = await nobody().post('/auth/login', { email, password });
+    expect(signedIn.status).toBe(204);
+    const person = nobody();
+    Object.assign(person, {
+      cookie: (signedIn.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0],
+    });
+    expect((await person.get(`/w/${slug}/`)).body.role).toBe('admin');
+
+    expect((await tsx(['src/cli.ts', 'workspace', 'suspend', '--slug', slug])).ok).toBe(true);
+    await person.get(`/w/${slug}/`).expect(404);
+    expect((await tsx(['src/cli.ts', 'workspace', 'resume', '--slug', slug])).ok).toBe(true);
+    await person.get(`/w/${slug}/`).expect(200);
+    expect((await tsx(create)).out).toMatch(/already used/);
+  });
+});
+
+describe('openapi.json', () => {
+  it('matches the routes. If not, run npm run openapi', async () => {
+    const saved: unknown = JSON.parse(await readFile('openapi.json', 'utf8'));
+    expect(saved).toEqual(JSON.parse(JSON.stringify(openApiDocument(routes))));
+  });
+});
+
+describe('the error log', () => {
+  it('leaves out messages, which can hold what people typed', () => {
+    const cause = Object.assign(new Error('Key (email)=(priya@example.com) exists'), {
+      code: '23505',
+    });
+    const error = new Error('Failed query: insert ... params: secret-token', { cause });
+    const text = JSON.stringify(safeError(error));
+    expect(text).toContain('23505');
+    expect(text).not.toMatch(/priya|secret-token/);
+  });
+});

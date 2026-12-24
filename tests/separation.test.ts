@@ -1,0 +1,155 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import pg from 'pg';
+import { beforeAll, describe, expect, inject, it } from 'vitest';
+import { database, withWorkspace } from '../src/db/client.js';
+import { assertPoliciesApply } from '../src/db/safety.js';
+import { createWorld, asOwner, type World } from './helpers/world.js';
+
+let a: World;
+let b: World;
+beforeAll(async () => {
+  [a, b] = await Promise.all([createWorld(), createWorld()]);
+  await a.admin.post(`${a.base}/invitations`, {
+    email: `${randomUUID()}@example.com`,
+    role: 'member',
+  });
+});
+
+const count = async (
+  db: { execute: ReturnType<typeof database>['execute'] },
+  query: ReturnType<typeof sql>,
+) => Number((await db.execute<{ n: string }>(query)).rows[0]!.n);
+
+const tenantTables = [
+  'memberships',
+  'invitations',
+  'projects',
+  'project_members',
+  'statuses',
+  'activity',
+];
+
+/** The database's own message. Drizzle wraps it. */
+const failure = async (work: Promise<unknown>) => {
+  const error = await work.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  return String((error as { cause?: Error })?.cause?.message ?? error);
+};
+
+describe('row-level security', () => {
+  it('lists every table that has a workspace', async () => {
+    const rows = await asOwner<{ t: string }>(
+      `select table_name as t from information_schema.columns
+       where table_schema = 'public' and column_name = 'workspace_id' order by 1`,
+    );
+    expect(rows.map((row) => row.t)).toEqual([...tenantTables].sort());
+  });
+
+  it.each([...tenantTables, 'workspaces', 'users'])(
+    '%s looks empty when no workspace is set',
+    async (table) => {
+      const [all] = await asOwner<{ n: string }>(`select count(*) n from ${table}`);
+      expect(Number(all!.n)).toBeGreaterThan(0);
+      const query = sql`select count(id) n from ${sql.identifier(table)}`;
+      expect(await count(database(), query)).toBe(0);
+    },
+  );
+
+  it.each(tenantTables)('%s only shows the current workspace', async (table) => {
+    await withWorkspace({ workspaceId: a.workspaceId, userId: a.admin.id }, async (tx) => {
+      const from = sql`from ${sql.identifier(table)}`;
+      expect(await count(tx, sql`select count(*) n ${from}`)).toBeGreaterThan(0);
+      expect(
+        await count(tx, sql`select count(*) n ${from} where workspace_id = ${b.workspaceId}`),
+      ).toBe(0);
+    });
+  });
+
+  it('forgets the workspace when the transaction ends', async () => {
+    await withWorkspace({ workspaceId: a.workspaceId, userId: a.admin.id }, (tx) =>
+      tx.execute(sql`select 1`),
+    );
+    for (let i = 0; i < 12; i += 1) {
+      expect(await count(database(), sql`select count(*) n from projects`)).toBe(0);
+    }
+  });
+
+  it('refuses to write into another workspace', async () => {
+    const write = withWorkspace({ workspaceId: a.workspaceId, userId: a.admin.id }, (tx) =>
+      tx.execute(
+        sql`insert into projects (workspace_id, key, name, lead_id) values (${b.workspaceId}, 'BAD', 'Bad', ${b.manager.id})`,
+      ),
+    );
+    expect(await failure(write)).toMatch(/row-level security/);
+  });
+
+  it("can't change or delete another workspace's rows", async () => {
+    await withWorkspace({ workspaceId: a.workspaceId, userId: a.admin.id }, async (tx) => {
+      const change = await tx.execute(
+        sql`update projects set name = 'Taken' where id = ${b.projectId}`,
+      );
+      const remove = await tx.execute(sql`delete from statuses where project_id = ${b.projectId}`);
+      expect([change.rowCount, remove.rowCount]).toEqual([0, 0]);
+    });
+  });
+
+  it('refuses links between workspaces, even for the owner', async () => {
+    const link = (columns: string, values: unknown[]) =>
+      failure(
+        asOwner(
+          `insert into project_members (workspace_id, project_id, user_id, role) values (${columns}, 'viewer')`,
+          values,
+        ),
+      );
+    // A project from b, then a person from b, inside a.
+    expect(await link('$1, $2, $3', [a.workspaceId, b.projectId, a.member.id])).toMatch(
+      /project_members_project/,
+    );
+    expect(await link('$1, $2, $3', [a.workspaceId, a.projectId, b.member.id])).toMatch(
+      /project_members_person/,
+    );
+    expect(
+      await failure(
+        asOwner('update projects set lead_id = $1 where id = $2', [b.manager.id, a.projectId]),
+      ),
+    ).toMatch(/projects_lead/);
+  });
+
+  it.each([
+    ['read sessions', sql`select * from sessions`],
+    ['read reset links', sql`select * from password_resets`],
+    ['read password hashes', sql`select password_hash from users`],
+    ['rewrite history', sql`update activity set action = 'x'`],
+    ['erase history', sql`delete from activity`],
+    ['turn the policies off', sql`alter table projects disable row level security`],
+  ])("the app's user can't %s", async (_what, query) => {
+    expect(await failure(database().execute(query))).toMatch(/permission denied|must be owner/);
+  });
+
+  it("can't change another person, even in the same workspace", async () => {
+    await withWorkspace({ workspaceId: a.workspaceId, userId: a.admin.id }, async (tx) => {
+      const result = await tx.execute(sql`update users set name = 'X' where id = ${a.member.id}`);
+      expect(result.rowCount).toBe(0);
+    });
+  });
+});
+
+describe('the startup check', () => {
+  const check = async (url: string) => {
+    const pool = new pg.Pool({ connectionString: url });
+    try {
+      await assertPoliciesApply(pool);
+    } finally {
+      await pool.end();
+    }
+  };
+  it("accepts the app's user", async () => {
+    await expect(check(inject('db').app)).resolves.toBeUndefined();
+  });
+  it.each(['owner', 'superuser'] as const)('refuses the %s', async (who) => {
+    await expect(check(inject('db')[who])).rejects.toThrow(/will not start/);
+  });
+});

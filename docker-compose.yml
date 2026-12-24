@@ -1,0 +1,15 @@
+# PostgreSQL for development, if you prefer Docker to "npm run dev:local". See README.md.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: kaj
+    ports: ['127.0.0.1:5439:5432']
+    volumes: ['kaj-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d kaj']
+      interval: 2s
+      retries: 20
+volumes:
+  kaj-data:

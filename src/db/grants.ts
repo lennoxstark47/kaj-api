@@ -1,0 +1,41 @@
+import type pg from 'pg';
+
+/** What the app's database user may do. It never owns a table, and history can't be rewritten. */
+const tablePrivileges: Record<string, string> = {
+  workspaces: 'select',
+  users: 'select (id, created_at, email, name, theme), update (name, theme)',
+  memberships: 'select, insert, update',
+  invitations: 'select, insert, update, delete',
+  sessions: '', // only through functions
+  password_resets: '', // only through functions
+  projects: 'select, insert, update',
+  project_members: 'select, insert, update, delete',
+  statuses: 'select, insert, update, delete',
+  activity: 'select, insert',
+};
+
+export async function grantToApp(owner: pg.Client, appUser: string) {
+  const app = owner.escapeIdentifier(appUser);
+  const { rows } = await owner.query<{ name: string }>(
+    `select tablename as name from pg_tables where schemaname = 'public' order by 1`,
+  );
+  await owner.query('begin');
+  try {
+    await owner.query(`grant usage on schema public to ${app}`);
+    await owner.query(`revoke all on all tables in schema public from ${app}`);
+    for (const { name } of rows) {
+      const privileges = tablePrivileges[name];
+      if (privileges === undefined) throw new Error(`Table "${name}" is not listed in grants.ts`);
+      if (privileges) {
+        await owner.query(`grant ${privileges} on ${owner.escapeIdentifier(name)} to ${app}`);
+      }
+    }
+    // Functions are open to everyone by default, so close them first.
+    await owner.query('revoke execute on all functions in schema public from public');
+    await owner.query(`grant execute on all functions in schema public to ${app}`);
+    await owner.query('commit');
+  } catch (error) {
+    await owner.query('rollback');
+    throw error;
+  }
+}

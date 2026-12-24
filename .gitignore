@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+graphify-out/
+.pgdata/
+.outbox/
+.DS_Store

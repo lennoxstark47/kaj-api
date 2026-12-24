@@ -1,0 +1,173 @@
+import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import type { z } from 'zod';
+import type { createProjectBody, updateProjectBody } from '../contract/index.js';
+import { withWorkspace, type Tx } from '../db/client.js';
+import { projectMembers, projects, statuses, users } from '../db/schema.js';
+import { record } from './activity.js';
+import type { Ctx } from './context.js';
+import { brokenUniqueRule, conflict, notFound } from './errors.js';
+import { can, permissionsInProject, requirePermission } from './permissions.js';
+
+const defaultStatuses = [
+  { name: 'To do', category: 'todo' },
+  { name: 'In progress', category: 'active' },
+  { name: 'In review', category: 'active' },
+  { name: 'Done', category: 'done' },
+] as const;
+
+/**
+ * The project with your role in it, or "not found" if you can't know it exists.
+ * Every service that works inside a project starts here. Lock it before changing its members.
+ */
+export async function findProject(tx: Tx, ctx: Ctx, key: string, options = { lock: false }) {
+  const query = tx.select().from(projects).where(eq(projects.key, key.toUpperCase()));
+  const [project] = await (options.lock ? query.for('update') : query);
+  if (!project) throw notFound('This project');
+  const [membership] = await tx
+    .select({ role: projectMembers.role })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, project.id), eq(projectMembers.userId, ctx.userId)));
+  const found = { ...project, role: membership?.role ?? null };
+  if (!can(ctx, 'project.view', found)) throw notFound('This project');
+  return found;
+}
+
+export type FoundProject = Awaited<ReturnType<typeof findProject>>;
+
+async function describe(tx: Tx, ctx: Ctx, project: FoundProject) {
+  const [lead] = await tx
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(eq(users.id, project.leadId));
+  const list = await tx
+    .select({ id: statuses.id, name: statuses.name, category: statuses.category })
+    .from(statuses)
+    .where(eq(statuses.projectId, project.id))
+    .orderBy(asc(statuses.position));
+  return {
+    id: project.id,
+    key: project.key,
+    name: project.name,
+    lead: lead!,
+    archived: project.archivedAt !== null,
+    createdAt: project.createdAt.toISOString(),
+    role: project.role,
+    permissions: permissionsInProject(ctx, project),
+    statuses: list,
+  };
+}
+
+export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
+  requirePermission(ctx, 'workspace.view');
+  const rows = await withWorkspace(ctx, (tx) =>
+    tx
+      .select({
+        id: projects.id,
+        key: projects.key,
+        name: projects.name,
+        lead: { id: users.id, name: users.name },
+        archivedAt: projects.archivedAt,
+        createdAt: projects.createdAt,
+        lastChange: sql<{ at: string; action: string; by: string; throughClaude: boolean }>`(
+          select json_build_object('at', a.created_at, 'action', a.action, 'by', u.name,
+            'throughClaude', a.access_token_id is not null)
+          from activity a join users u on u.id = a.actor_id
+          where a.workspace_id = ${projects.workspaceId} and a.project_id = ${projects.id}
+          order by a.created_at desc limit 1)`,
+      })
+      .from(projects)
+      .innerJoin(users, eq(users.id, projects.leadId))
+      .leftJoin(
+        projectMembers,
+        and(eq(projectMembers.projectId, projects.id), eq(projectMembers.userId, ctx.userId)),
+      )
+      .where(
+        and(
+          options.archived ? isNotNull(projects.archivedAt) : isNull(projects.archivedAt),
+          can(ctx, 'project.view_all') ? undefined : isNotNull(projectMembers.id),
+        ),
+      )
+      .orderBy(asc(sql`lower(${projects.name})`), asc(projects.key)),
+  );
+  return rows.map(({ archivedAt, createdAt, lastChange, ...row }) => ({
+    ...row,
+    archived: archivedAt !== null,
+    createdAt: createdAt.toISOString(),
+    openIssues: 0, // Issues arrive in phase 2.
+    lastChange: { ...lastChange, at: new Date(lastChange.at).toISOString() },
+  }));
+}
+
+export async function getProject(ctx: Ctx, key: string) {
+  return withWorkspace(ctx, async (tx) => describe(tx, ctx, await findProject(tx, ctx, key)));
+}
+
+export async function createProject(ctx: Ctx, input: z.infer<typeof createProjectBody>) {
+  requirePermission(ctx, 'project.create');
+  const { workspaceId, userId } = ctx;
+  try {
+    return await withWorkspace(ctx, async (tx) => {
+      const [project] = await tx
+        .insert(projects)
+        .values({ workspaceId, leadId: userId, ...input })
+        .returning();
+      const projectId = project!.id;
+      await tx.insert(projectMembers).values({ workspaceId, projectId, userId, role: 'manager' });
+      await tx.insert(statuses).values(
+        defaultStatuses.map((status, position) => ({
+          workspaceId,
+          projectId,
+          position,
+          ...status,
+        })),
+      );
+      await record(tx, ctx, { projectId, action: 'project.created', newValue: input });
+      return describe(tx, ctx, { ...project!, role: 'manager' });
+    });
+  } catch (error) {
+    if (brokenUniqueRule(error) === 'projects_workspace_key') {
+      throw conflict(
+        'key_taken',
+        `The key ${input.key} is already used in this workspace. Choose another.`,
+        {
+          fields: { key: `${input.key} is already used in this workspace` },
+        },
+      );
+    }
+    throw error;
+  }
+}
+
+export async function updateProject(
+  ctx: Ctx,
+  key: string,
+  changes: z.infer<typeof updateProjectBody>,
+) {
+  return withWorkspace(ctx, async (tx) => {
+    const before = await findProject(tx, ctx, key, { lock: true });
+    const wasArchived = before.archivedAt !== null;
+    const name = changes.name ?? before.name;
+    const archived = changes.archived ?? wasArchived;
+    if (changes.name !== undefined) requirePermission(ctx, 'project.settings', before);
+    if (changes.archived !== undefined) requirePermission(ctx, 'project.archive', before);
+
+    const archivedAt = archived ? (before.archivedAt ?? new Date()) : null;
+    await tx.update(projects).set({ name, archivedAt }).where(eq(projects.id, before.id));
+    if (name !== before.name) {
+      await record(tx, ctx, {
+        projectId: before.id,
+        action: 'project.renamed',
+        field: 'name',
+        oldValue: before.name,
+        newValue: name,
+      });
+    }
+    if (archived !== wasArchived) {
+      await record(tx, ctx, {
+        projectId: before.id,
+        action: archived ? 'project.archived' : 'project.restored',
+      });
+    }
+    return describe(tx, ctx, { ...before, name, archivedAt });
+  });
+}

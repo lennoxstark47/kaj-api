@@ -1,0 +1,26 @@
+import { pino } from 'pino';
+
+export const log = pino({ level: process.env.LOG_LEVEL ?? 'info' });
+
+/**
+ * What is safe to log about an unexpected error. Database errors carry the values that were sent,
+ * which can be names, passwords or issue text, so messages are left out.
+ */
+export function safeError(error: unknown) {
+  const { name, stack, cause } = (error ?? {}) as {
+    name?: string;
+    stack?: string;
+    cause?: unknown;
+  };
+  const db = (cause ?? error ?? {}) as { code?: string; constraint?: string; table?: string };
+  return {
+    errorName: name,
+    code: db.code,
+    constraint: db.constraint,
+    table: db.table,
+    at: stack
+      ?.split('\n')
+      .filter((line) => /^\s+at /.test(line))
+      .slice(0, 8),
+  };
+}

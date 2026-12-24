@@ -1,0 +1,55 @@
+import { tooMany } from './errors.js';
+
+/** Counts in memory, which is enough for one server process. See the architecture document. */
+export class RateLimit {
+  private hits = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+  ) {}
+
+  /** Refuses when the limit is already reached. Doesn't count. */
+  check(key: string) {
+    const entry = this.hits.get(key);
+    if (!entry) return;
+    if (entry.resetAt <= Date.now()) {
+      this.hits.delete(key);
+    } else if (entry.count >= this.max) {
+      throw tooMany(Math.ceil((entry.resetAt - Date.now()) / 1000));
+    }
+  }
+
+  add(key: string) {
+    const now = Date.now();
+    if (this.hits.size > 10_000) {
+      for (const [k, entry] of this.hits) if (entry.resetAt <= now) this.hits.delete(k);
+    }
+    const entry = this.hits.get(key);
+    if (entry && entry.resetAt > now) entry.count += 1;
+    else this.hits.set(key, { count: 1, resetAt: now + this.windowMs });
+  }
+
+  /** Counts first and then checks, so requests sent at the same moment can't slip past. */
+  take(key: string) {
+    this.check(key);
+    this.add(key);
+  }
+
+  clear(key?: string) {
+    if (key === undefined) this.hits.clear();
+    else this.hits.delete(key);
+  }
+}
+
+const quarterHour = 15 * 60 * 1000;
+
+export const limits = {
+  passwordByAccount: new RateLimit(10, quarterHour),
+  passwordByAddress: new RateLimit(100, quarterHour),
+  resetByAccount: new RateLimit(3, quarterHour),
+  resetByAddress: new RateLimit(20, quarterHour),
+  linkByAddress: new RateLimit(60, quarterHour),
+};
+
+export const clearLimits = () => Object.values(limits).forEach((limit) => limit.clear());
