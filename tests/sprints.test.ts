@@ -273,11 +273,14 @@ describe('the board', () => {
 describe('the daily figures', () => {
   it('match a sprint added up by hand', async () => {
     const sprint = await running();
-    /** Pretends that everything so far happened a day earlier. */
-    const nextDay = () =>
-      asOwner(`update sprint_days set day = day - 1 where sprint_id = $1`, [sprint.id]).then(
-        () => undefined,
-      );
+    /**
+     * Pretends that everything so far happened a day earlier. Moved far away and back, because one
+     * row can land on the day another still holds, and (sprint_id, day) is unique.
+     */
+    const nextDay = async () => {
+      await asOwner(`update sprint_days set day = day - 10000 where sprint_id = $1`, [sprint.id]);
+      await asOwner(`update sprint_days set day = day + 9999 where sprint_id = $1`, [sprint.id]);
+    };
     // Day 1: 5 + 3 planned.
     const a = await create({ sprintId: sprint.id, points: 5 });
     const b = await create({ sprintId: sprint.id, points: 3 });

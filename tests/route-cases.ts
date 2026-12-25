@@ -257,6 +257,42 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     request: (w) => ({ path: `${w.base}/projects/MED`, body: { name: 'Medicine delivery' } }),
     expect: projectManagers(200),
   },
+  'GET /projects/:key/board-settings': {
+    request: (w) => ({ path: `${w.base}/projects/MED/board-settings` }),
+    expect: projectManagers(200),
+  },
+  'PUT /projects/:key/board-settings': {
+    // Sends the board back unchanged, so the only thing under test is who may save it.
+    request: async (w) => {
+      const { body } = await w.manager.get(`${w.base}/projects/MED/board-settings`).expect(200);
+      const statuses = body.statuses as {
+        id: string;
+        name: string;
+        category: string;
+        columnId: string | null;
+      }[];
+      const columns = body.columns as {
+        id: string;
+        name: string;
+        minCards: number | null;
+        maxCards: number | null;
+      }[];
+      return {
+        path: `${w.base}/projects/MED/board-settings`,
+        body: {
+          settingsVersion: body.settingsVersion as number,
+          statuses: statuses.map(({ id, name, category }) => ({ id, name, category })),
+          columns: columns.map((column) => ({
+            ...column,
+            statuses: statuses.flatMap((status, place) =>
+              status.columnId === column.id ? [place] : [],
+            ),
+          })),
+        },
+      };
+    },
+    expect: projectManagers(200),
+  },
   'GET /projects/:key/members': {
     request: (w) => ({ path: `${w.base}/projects/MED/members` }),
     expect: projectMembers(200),

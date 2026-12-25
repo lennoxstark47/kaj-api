@@ -5,6 +5,7 @@ import type { issueActivityQuery, IssueType } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
 import {
   activity,
+  boardColumns,
   comments,
   issueLabels,
   issues,
@@ -177,6 +178,8 @@ export async function getIssue(ctx: Ctx, key: string) {
 
 /** Without a sprint, finished issues leave the board after this long. */
 const doneFor = sql.raw(`interval '14 days'`);
+/** What a card limit counts, whatever the board is filtered by. */
+const cardTypes: IssueType[] = ['story', 'task', 'bug'];
 
 export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
   return withWorkspace(ctx, async (tx) => {
@@ -196,10 +199,20 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
     const subtasks = sql`issues c join statuses s on s.id = c.status_id
       where c.parent_id = ${issues.id} and c.type = 'subtask' and c.archived_at is null`;
     const columns = await tx
-      .select(status)
+      .select({
+        id: boardColumns.id,
+        name: boardColumns.name,
+        minCards: boardColumns.minCards,
+        maxCards: boardColumns.maxCards,
+      })
+      .from(boardColumns)
+      .where(eq(boardColumns.projectId, project.id))
+      .orderBy(asc(boardColumns.position), asc(boardColumns.id));
+    const columnStatuses = await tx
+      .select({ ...status, columnId: statuses.columnId })
       .from(statuses)
       .where(eq(statuses.projectId, project.id))
-      .orderBy(asc(statuses.position));
+      .orderBy(asc(statuses.position), asc(statuses.id));
     const rows = await tx
       .select({
         id: issues.id,
@@ -236,23 +249,43 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       rows.map((row) => row.id),
     );
 
-    const cards = rows.map(({ id, statusId, number, parent, claude, ...card }) => ({
-      statusId,
-      card: {
-        ...card,
-        claude: showMark(claude),
-        key: `${project.key}-${number}`,
-        parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
-        ...(pulls.has(id) ? { pullRequests: pulls.get(id)! } : {}),
-      },
+    const cards = rows.map(({ id, number, parent, claude, ...card }) => ({
+      ...card,
+      claude: showMark(claude),
+      key: `${project.key}-${number}`,
+      parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
+      ...(pulls.has(id) ? { pullRequests: pulls.get(id)! } : {}),
     }));
+    // A limit is about the column itself, so this count ignores the type filter, epics and subtasks.
+    // "shown" asks a subtask for its parent's sprint, so both counts join parents as well.
+    const counted = await tx
+      .select({ statusId: issues.statusId, cards: sql<number>`count(*)::int` })
+      .from(issues)
+      .innerJoin(statuses, eq(statuses.id, issues.statusId))
+      .leftJoin(parents, eq(parents.id, issues.parentId))
+      .where(and(here, sql`${issues.type} in ${cardTypes}`, shown))
+      .groupBy(issues.statusId);
+    const cardsIn = new Map(counted.map((row) => [row.statusId, row.cards]));
+    const [away] = await tx
+      .select({ issues: sql<number>`count(*)::int` })
+      .from(issues)
+      .innerJoin(statuses, eq(statuses.id, issues.statusId))
+      .leftJoin(parents, eq(parents.id, issues.parentId))
+      .where(and(here, sql`${issues.type} in ${cardTypes}`, shown, isNull(statuses.columnId)));
     return {
       hasIssues,
       sprint: sprint ?? null,
-      columns: columns.map((column) => ({
-        ...column,
-        issues: cards.filter((row) => row.statusId === column.id).map((row) => row.card),
-      })),
+      columns: columns.map((column) => {
+        const mine = columnStatuses.filter((item) => item.columnId === column.id);
+        const inColumn = new Set(mine.map((item) => item.id));
+        return {
+          ...column,
+          statuses: mine.map((item) => ({ id: item.id, name: item.name, category: item.category })),
+          cards: mine.reduce((total, item) => total + (cardsIn.get(item.id) ?? 0), 0),
+          issues: cards.filter((card) => inColumn.has(card.statusId)),
+        };
+      }),
+      offBoard: away!.issues,
     };
   });
 }

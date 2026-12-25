@@ -180,6 +180,8 @@ export const projects = pgTable(
     archivedAt: at('archived_at'),
     timeSharedFrom: at('time_shared_from'),
     timesheetApproval: boolean('timesheet_approval').notNull().default(false),
+    /** Raised whenever the board or the workflow is saved, so two people can't save over each other. */
+    settingsVersion: integer('settings_version').notNull().default(1),
   },
   (t) => [
     unique('projects_workspace_key').on(t.workspaceId, t.key),
@@ -222,6 +224,38 @@ export const projectMembers = pgTable(
   ],
 );
 
+/** A place on the board. It holds one or more statuses, or none while it is being filled. */
+export const boardColumns = pgTable(
+  'board_columns',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    position: integer('position').notNull(),
+    minCards: integer('min_cards'),
+    maxCards: integer('max_cards'),
+  },
+  (t) => [
+    unique('board_columns_workspace_id').on(t.workspaceId, t.id),
+    // A status's column must be in the same project, so the link includes project_id.
+    unique('board_columns_project_id').on(t.projectId, t.id),
+    index('board_columns_project').on(t.projectId, t.position),
+    foreignKey({
+      name: 'board_columns_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    inWorkspace(),
+    check(
+      'board_columns_limits',
+      sql`(min_cards is null or min_cards > 0) and (max_cards is null or max_cards > 0)
+        and (min_cards is null or max_cards is null or min_cards <= max_cards)`,
+    ),
+  ],
+);
+
 export const statuses = pgTable(
   'statuses',
   {
@@ -232,14 +266,23 @@ export const statuses = pgTable(
     name: text('name').notNull(),
     category: text('category', { enum: ['todo', 'active', 'done'] }).notNull(),
     position: integer('position').notNull(),
+    /** Empty when the status isn't on the board. Its issues then show only in lists and search. */
+    columnId: uuid('column_id'),
   },
   (t) => [
     unique('statuses_workspace_id').on(t.workspaceId, t.id),
+    // Claude finds a status by its name, so two can't differ only in their capitals.
+    uniqueIndex('statuses_project_name').on(t.projectId, sql`lower(${t.name})`),
     index('statuses_project').on(t.projectId, t.position),
     foreignKey({
       name: 'statuses_project_link',
       columns: [t.workspaceId, t.projectId],
       foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'statuses_column',
+      columns: [t.projectId, t.columnId],
+      foreignColumns: [boardColumns.projectId, boardColumns.id],
     }),
     inWorkspace(),
     check('statuses_category', sql`category in ('todo', 'active', 'done')`),

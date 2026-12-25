@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
 import * as auth from '../services/auth.js';
+import * as boardSettings from '../services/board-settings.js';
 import * as changes from '../services/changes.js';
 import * as comments from '../services/comments.js';
 import * as github from '../services/github/connect.js';
@@ -325,6 +326,30 @@ export const routes: Route[] = [
       response: c.project,
     },
     ({ params, body }, ctx) => projects.updateProject(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/board-settings',
+    'project.settings',
+    {
+      summary: 'The statuses and columns of a project’s board, with the issues in each status',
+      params: keyParam,
+      response: c.boardSettings,
+    },
+    ({ params }, ctx) => boardSettings.getBoardSettings(ctx, params.key),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/board-settings',
+    'project.settings',
+    {
+      summary:
+        'Save statuses and columns together. 409 if someone else saved while you were working',
+      params: keyParam,
+      body: c.saveBoardSettingsBody,
+      response: c.boardSettings,
+    },
+    ({ params, body }, ctx) => boardSettings.saveBoardSettings(ctx, params.key, body),
   ),
   workspaceRoute(
     'get',

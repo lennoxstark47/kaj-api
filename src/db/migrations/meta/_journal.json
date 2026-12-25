@@ -85,6 +85,13 @@
       "when": 1798211689869,
       "tag": "0011_pull_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798222664931,
+      "tag": "0012_board_columns",
+      "breakpoints": true
     }
   ]
 }

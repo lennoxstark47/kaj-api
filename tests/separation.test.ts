@@ -82,6 +82,7 @@ const tenantTables = [
   'invitations',
   'projects',
   'project_members',
+  'board_columns',
   'statuses',
   'labels',
   'issues',

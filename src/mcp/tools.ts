@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import * as c from '../contract/index.js';
 import * as batches from '../services/batches.js';
+import * as boardSettings from '../services/board-settings.js';
 import * as changes from '../services/changes.js';
 import * as issueViews from '../services/issue-views.js';
 import * as people from '../services/people.js';
@@ -284,6 +285,18 @@ const getProject = tool({
     statuses: z.array(
       z.object({ name: z.string(), category: c.statusCategory, issues: z.number() }),
     ),
+    board: z
+      .array(
+        z.object({
+          column: z.string(),
+          statuses: z.array(z.string()),
+          smallest: z.number().nullable(),
+          largest: z.number().nullable(),
+        }),
+      )
+      .describe(
+        'The columns of the board, left to right, with the statuses each one shows. A status in none of them is not on the board. Card limits are a warning for the team, never a rule',
+      ),
     epics: z.array(z.object({ key: z.string(), title: z.string() })),
     labels: z.array(z.string()),
     members: z.array(z.object({ name: z.string(), role: c.projectRole })),
@@ -293,11 +306,12 @@ const getProject = tool({
   }),
   run: async (ctx, input) => {
     const key = await projects.resolveProjectKey(ctx, input.project);
-    const [found, counts, members, active] = await Promise.all([
+    const [found, counts, members, active, board] = await Promise.all([
       projects.getProject(ctx, key),
       search.countByStatus(ctx, key),
       projectMembers.listProjectMembers(ctx, key),
       sprints.listSprints(ctx, key, 'active'),
+      boardSettings.getBoardShape(ctx, key),
     ]);
     return {
       key: found.key,
@@ -306,6 +320,7 @@ const getProject = tool({
       archived: found.archived,
       your_role: found.role,
       statuses: counts,
+      board,
       epics: found.epics,
       labels: found.labels,
       members: members.map((member) => ({ name: member.name, role: member.role })),

@@ -4,6 +4,7 @@ import type { createProjectBody, updateProjectBody } from '../contract/index.js'
 import { withWorkspace, type Tx } from '../db/client.js';
 import {
   activity,
+  boardColumns,
   issues,
   labels,
   projectMembers,
@@ -237,11 +238,25 @@ export async function createProject(
         .values(
           managers.map((id) => ({ workspaceId, projectId, userId: id, role: 'manager' as const })),
         );
+      // One column for each status to begin with, so the board looks like Kaj always has.
+      const columns = await tx
+        .insert(boardColumns)
+        .values(
+          defaultStatuses.map((status, position) => ({
+            workspaceId,
+            projectId,
+            name: status.name,
+            position,
+          })),
+        )
+        .returning({ id: boardColumns.id, position: boardColumns.position });
+      const columnAt = new Map(columns.map((column) => [column.position, column.id]));
       await tx.insert(statuses).values(
         defaultStatuses.map((status, position) => ({
           workspaceId,
           projectId,
           position,
+          columnId: columnAt.get(position)!,
           ...status,
         })),
       );

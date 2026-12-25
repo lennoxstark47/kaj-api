@@ -262,6 +262,75 @@ export const updateProjectBody = z
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Send something to change');
 export const projectMemberBody = z.object({ role: projectRole });
+
+/* The board's shape: statuses, the columns that show them, and where removed issues go. */
+const boardName = z.string().trim().min(1, 'Enter a name').max(40, 'Use 40 characters or fewer');
+const cardLimit = z.int().min(1, 'Use 1 or more').max(999, 'Use 999 or fewer').nullable();
+/** A place in the statuses sent with it, so a status that doesn't exist yet can be pointed at. */
+const statusPlace = z.int().min(0);
+export const saveBoardSettingsBody = z
+  .object({
+    /** From the last read. If someone else saved first, nothing is changed. */
+    settingsVersion: z.int(),
+    /** Every status the project keeps, in board order. A new one has no id. */
+    statuses: z
+      .array(
+        z.object({
+          id: id.nullable().default(null),
+          name: boardName,
+          category: statusCategory,
+        }),
+      )
+      .min(1, 'Keep at least one status')
+      .max(20, 'Use 20 statuses or fewer'),
+    /** Every column, in board order. "statuses" are places in the list above. */
+    columns: z
+      .array(
+        z.object({
+          id: id.nullable().default(null),
+          name: boardName,
+          minCards: cardLimit.default(null),
+          maxCards: cardLimit.default(null),
+          statuses: z.array(statusPlace).max(20),
+        }),
+      )
+      .max(20, 'Use 20 columns or fewer'),
+    /** Statuses that go, and where their issues land. */
+    removed: z
+      .array(z.object({ id, moveTo: statusPlace }))
+      .max(20)
+      .default([]),
+  })
+  .refine(
+    (body) => body.statuses.some((status) => status.category === 'todo'),
+    'Keep at least one To do status',
+  )
+  .refine(
+    (body) => body.statuses.some((status) => status.category === 'done'),
+    'Keep at least one Done status',
+  );
+export const boardSettings = z.object({
+  settingsVersion: z.int(),
+  statuses: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      category: statusCategory,
+      /** Empty when the status isn't on the board. */
+      columnId: id.nullable(),
+      /** Issues in it, archived ones included. */
+      issues: z.int(),
+    }),
+  ),
+  columns: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      minCards: z.int().nullable(),
+      maxCards: z.int().nullable(),
+    }),
+  ),
+});
 export const updateWorkspaceBody = z.object({ mcpEnabled: z.boolean() });
 export const createTokenBody = z.object({
   name: z.string().trim().min(1, 'Enter a name').max(60, 'Use 60 characters or fewer'),
@@ -484,6 +553,8 @@ export const linkPullRequestBody = z.object({ url: z.string().trim().min(1).max(
 /** What a card needs. Short, because a board can hold hundreds. */
 export const card = z.object({
   key: z.string(),
+  /** Which status in its column holds it. A column can show more than one. */
+  statusId: id,
   type: issueType,
   title: z.string(),
   priority,
@@ -538,7 +609,22 @@ export const board = z.object({
   hasIssues: z.boolean(),
   /** The active one. Without it, the board shows every open issue. */
   sprint: sprint.nullable(),
-  columns: z.array(status.extend({ issues: z.array(card) })),
+  columns: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      /** In order. A card names which of them it is in. */
+      statuses: z.array(status),
+      minCards: z.int().nullable(),
+      maxCards: z.int().nullable(),
+      /** What the limits are measured against: every card here, filters ignored. */
+      cards: z.int(),
+      /** In the order they sit in the column, whichever status they are in. */
+      issues: z.array(card),
+    }),
+  ),
+  /** Issues in statuses that aren't on this board. They still show in lists and search. */
+  offBoard: z.int(),
 });
 export const issue = z.object({
   id,

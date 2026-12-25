@@ -10,6 +10,7 @@ const tablePrivileges: Record<string, string> = {
   password_resets: '', // only through functions
   projects: 'select, insert, update',
   project_members: 'select, insert, update, delete',
+  board_columns: 'select, insert, update, delete',
   statuses: 'select, insert, update, delete',
   labels: 'select, insert',
   sprints: 'select, insert, update',
