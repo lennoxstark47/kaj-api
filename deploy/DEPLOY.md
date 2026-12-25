@@ -7,6 +7,8 @@ There are two environments, set up separately. **Read this page, then follow onl
 - [DEPLOY-DEV.md](DEPLOY-DEV.md): development
 - [DEPLOY-PROD.md](DEPLOY-PROD.md): production
 
+When an environment works, [PIPELINE.md](PIPELINE.md) makes GitHub update it after each push.
+
 |                        | Development                                                        | Production                                     |
 | ---------------------- | ------------------------------------------------------------------ | ---------------------------------------------- |
 | Web app, on CloudFront | `https://dev.kaaj.space`                                           | `https://www.kaaj.space`                       |

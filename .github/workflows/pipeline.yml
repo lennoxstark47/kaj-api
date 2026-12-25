@@ -1,0 +1,107 @@
+# Checks every change. A push to dev or prod that passes is also deployed. See deploy/PIPELINE.md.
+name: Pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [dev, prod]
+
+permissions:
+  contents: read
+
+# One at a time for each branch. A deployment that has started is never cut off by the next one.
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  code:
+    name: Types, lint and formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - name: openapi.json is up to date
+        run: npm run openapi && git diff --exit-code --stat openapi.json
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npm test -- --testNamePattern '^(?!.*within 300 ms)'
+
+  speed:
+    name: Search speed (does not block)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # GitHub's machines are shared and their speed varies, so a slow run is a warning.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npm test -- tests/search.test.ts --testNamePattern 'within 300 ms'
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: docker build -t kaj-api:test .
+      - name: The image has the server, the commands and the migrations
+        run: docker run --rm kaj-api:test sh -c 'node --check dist/server.js && node --check dist/cli.js && ls dist/db/migrations'
+
+  deploy:
+    name: Deploy ${{ github.ref_name }}
+    needs: [code, tests, image]
+    if: >-
+      github.event_name == 'push' && (
+        (github.ref_name == 'dev' && vars.DEPLOY_DEV == 'on') ||
+        (github.ref_name == 'prod' && vars.DEPLOY_PROD == 'on'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SITE: ${{ github.ref_name == 'prod' && 'https://www.kaaj.space' || 'https://dev.kaaj.space' }}
+    steps:
+      - name: Update the server
+        env:
+          # Each key can only run update.sh in its own environment's folder.
+          KEY: ${{ github.ref_name == 'prod' && secrets.SERVER_KEY_PROD || secrets.SERVER_KEY_DEV }}
+          HOST: ${{ vars.SERVER_HOST }}
+          PORT: ${{ vars.SERVER_PORT || '22' }}
+          LOGIN: ${{ vars.SERVER_USER }}
+          KNOWN_HOSTS: ${{ vars.SERVER_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/kaj
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/kaj -p "$PORT" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            "$LOGIN@$HOST" "$GITHUB_SHA"
+      - name: Check it from outside
+        run: |
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$SITE/api/v1/health"
+          echo
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "$SITE/api/v1/me")
+          if [ "$status" != 401 ]; then
+            echo "::error::$SITE/api/v1/me answered $status instead of 401."
+            exit 1
+          fi

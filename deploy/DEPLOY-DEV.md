@@ -128,6 +128,8 @@ When CloudFront works, run the final check:
 
 ## Update
 
+Once the [pipeline](PIPELINE.md) is on, a push to `dev` does this by itself. By hand:
+
 ```sh
 cd /opt/kaj/dev/deploy
 docker exec kaj-db-server sh -c 'pg_dump -U "${POSTGRES_USER:-postgres}" -Fc dev' | sudo tee "/var/backups/kaj/dev-$(date +%F-%H%M).dump" > /dev/null

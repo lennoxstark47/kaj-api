@@ -122,6 +122,8 @@ When CloudFront works, run the final check:
 
 ## Update
 
+Once the [pipeline](PIPELINE.md) is on, a push to `prod` does this by itself, except for nginx and the monthly fixes. By hand:
+
 Development first. When it works there, the user merges `dev` into `prod` on their own computer, and then you update production.
 
 ```sh
