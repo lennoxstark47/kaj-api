@@ -21,7 +21,7 @@ save_database() {
     mkdir -p "$backups"
     file="$backups/kaj-$(date -u +%Y%m%d-%H%M%S).dump"
     trap 'rm -f "$file.part"' EXIT
-    docker exec kaj-db-server sh -c 'pg_dump -U "${POSTGRES_USER:-postgres}" -Fc dev' > "$file.part"
+    docker exec kaj-db-server sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -w -U "${POSTGRES_USER:-postgres}" -Fc dev' > "$file.part"
     docker exec -i kaj-db-server pg_restore --list < "$file.part" > /dev/null
     mv "$file.part" "$file"
     find "$backups" -name 'kaj-*.dump' -type f -mtime +14 -delete

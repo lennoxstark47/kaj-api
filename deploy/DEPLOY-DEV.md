@@ -61,7 +61,7 @@ Apache uses the first file in the alphabet for names it doesn't know. **The "def
 
 ```sh
 sudo mkdir -p /var/backups/kaj && sudo chmod 700 /var/backups/kaj
-docker exec kaj-db-server sh -c 'pg_dump -U "${POSTGRES_USER:-postgres}" -Fc dev' | sudo tee /var/backups/kaj/dev-before-update.dump > /dev/null
+docker exec kaj-db-server sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -w -U "${POSTGRES_USER:-postgres}" -Fc dev' | sudo tee /var/backups/kaj/dev-before-update.dump > /dev/null
 sudo ls -l /var/backups/kaj/dev-before-update.dump     # must not be 0 bytes
 docker network create kaj-dev-db
 docker network connect --alias db kaj-dev-db kaj-db-server
@@ -98,8 +98,8 @@ If `kaj-db-server` is ever made again, repeat the `docker network connect` line.
 ## 6. Someone to sign in as
 
 ```sh
-docker exec kaj-db-server sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d dev -Atc "select slug from workspaces"'
-docker exec kaj-db-server sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d dev -Atc "select count(*) from users where email like \$\$%@example.com\$\$"'
+docker exec kaj-db-server sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -w -U "${POSTGRES_USER:-postgres}" -d dev -Atc "select slug from workspaces"'
+docker exec kaj-db-server sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -w -U "${POSTGRES_USER:-postgres}" -d dev -Atc "select count(*) from users where email like \$\$%@example.com\$\$"'
 ```
 
 - **No workspace:** ask the user for a company name, a short name in small letters, a time zone, and the admin's name and email. The next command shows the admin's password once, so the **user** runs it in their own terminal, not you:
@@ -131,7 +131,7 @@ Once the [pipeline](PIPELINE.md) is on, a push to `dev` does this by itself. By 
 
 ```sh
 cd /root/kaj-api/deploy
-docker exec kaj-db-server sh -c 'pg_dump -U "${POSTGRES_USER:-postgres}" -Fc dev' | sudo tee "/var/backups/kaj/dev-$(date +%F-%H%M).dump" > /dev/null
+docker exec kaj-db-server sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -w -U "${POSTGRES_USER:-postgres}" -Fc dev' | sudo tee "/var/backups/kaj/dev-$(date +%F-%H%M).dump" > /dev/null
 git rev-parse HEAD          # note it, for going back
 git pull --ff-only
 docker compose build --pull
