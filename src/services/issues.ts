@@ -40,7 +40,7 @@ function requireOpenProject(project: FoundProject) {
   }
 }
 
-async function openForChange(tx: Tx, ctx: Ctx, key: string) {
+export async function openForChange(tx: Tx, ctx: Ctx, key: string) {
   const { project, issue } = await findIssue(tx, ctx, key, { lock: true });
   requirePermission(ctx, 'issue.write', project);
   requireOpenProject(project);
@@ -48,7 +48,7 @@ async function openForChange(tx: Tx, ctx: Ctx, key: string) {
 }
 
 /** Refuses a change based on an old version, and sends the current issue so it can be reviewed. */
-async function requireCurrent(
+export async function requireCurrent(
   tx: Tx,
   ctx: Ctx,
   { project, issue, key }: Awaited<ReturnType<typeof openForChange>>,

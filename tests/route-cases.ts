@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
 import { invite } from '../src/services/people.js';
-import { beginConnecting, connectGithub, sharedGithub, stateIn } from './helpers/github.js';
+import {
+  beginConnecting,
+  connectGithub,
+  sharedGithub,
+  stateIn,
+  useRepository,
+} from './helpers/github.js';
 import {
   asOwner,
   createPerson,
@@ -56,6 +62,13 @@ async function newIssue(world: World, fields: object = {}) {
     .post(`${world.base}/issues`, { project: 'MED', type: 'task', title: 'A task', ...fields })
     .expect(201);
   return body as { key: string; version: number; status: { id: string } };
+}
+/** An issue, and a pull request that doesn't name it. */
+async function newPull(world: World) {
+  const github = await sharedGithub();
+  const { repository } = await useRepository(github, world);
+  const { key } = await newIssue(world);
+  return { key, url: github.addressOf(repository, github.open(repository)) };
 }
 async function newComment(world: World) {
   const { key } = await newIssue(world);
@@ -350,6 +363,24 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       return { path: `${path}/restore` };
     },
     expect: issueWriters(200),
+  },
+  'POST /issues/:key/pull-requests': {
+    request: async (w) => {
+      const { url, key } = await newPull(w);
+      return { path: `${w.base}/issues/${key}/pull-requests`, body: { url } };
+    },
+    expect: issueWriters(201),
+  },
+  'DELETE /issues/:key/pull-requests/:id': {
+    request: async (w) => {
+      const { url, key } = await newPull(w);
+      const path = `${w.base}/issues/${key}/pull-requests`;
+      const { body } = await w.developer.post(path, { url }).expect(201);
+      return {
+        path: `${path}/${(body as { pullRequests: { id: string }[] }).pullRequests[0]!.id}`,
+      };
+    },
+    expect: issueWriters(204),
   },
   'GET /issues/:key/activity': {
     request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}/activity` }),

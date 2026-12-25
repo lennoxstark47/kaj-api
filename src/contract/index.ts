@@ -181,7 +181,7 @@ export const boardQuery = z.object({
     .pipe(z.array(issueType)),
 });
 export const projectActivityQuery = z.object({
-  by: z.enum(['everyone', 'people', 'claude']).default('everyone'),
+  by: z.enum(['everyone', 'people', 'claude', 'github']).default('everyone'),
   change: z
     .enum(['any', 'created', 'status', 'details', 'comments', 'archived', 'time'])
     .default('any'),
@@ -443,6 +443,44 @@ const claudeMark = z.object({
   /** Whose Claude it was. */
   by: z.string(),
 });
+const pullRequestState = z.enum(['draft', 'open', 'merged', 'closed']);
+/** Left out when there is none, and for someone who may not see pull requests. */
+const pullRequestMark = z.object({
+  /** Those that were closed without merging only count when there are no others. */
+  total: z.number().int(),
+  merged: z.number().int(),
+  /** Set when one state says it all. */
+  state: pullRequestState.nullable(),
+});
+export const pullRequest = z.object({
+  id,
+  /** With its account, such as shebok-health/order-service. */
+  repository: z.string(),
+  number: z.number().int(),
+  title: z.string(),
+  url: z.string(),
+  branch: z.string(),
+  baseBranch: z.string(),
+  /** A name on GitHub, which may not be someone in Kaj. */
+  author: z.string(),
+  state: pullRequestState,
+  review: z.enum(['none', 'waiting', 'approved', 'changes']),
+  /** All checks on its latest commit, as one result. */
+  checks: z.enum(['none', 'running', 'passed', 'failed']),
+  fromFork: z.boolean(),
+  /** False when Kaj can't read it any more, so this is how it last was. */
+  updating: z.boolean(),
+  openedAt: when,
+  updatedAt: when,
+  mergedAt: when.nullable(),
+  closedAt: when.nullable(),
+  /** Newest first. GitHub gives the first 250, and commitCount says how many there are. */
+  commits: z.array(
+    z.object({ sha: z.string(), message: z.string(), author: z.string(), at: when }),
+  ),
+  commitCount: z.number().int(),
+});
+export const linkPullRequestBody = z.object({ url: z.string().trim().min(1).max(500) });
 /** What a card needs. Short, because a board can hold hundreds. */
 export const card = z.object({
   key: z.string(),
@@ -459,6 +497,7 @@ export const card = z.object({
   comments: z.number(),
   subtasks: z.object({ done: z.number(), total: z.number() }),
   claude: claudeMark.nullable(),
+  pullRequests: pullRequestMark.optional(),
 });
 /** A line in the Backlog, Issues and My issues. */
 export const issueRow = z.object({
@@ -542,6 +581,8 @@ export const issue = z.object({
     }),
   ),
   version: z.number(),
+  /** Open ones first, at most 50. Left out for someone who may not see them. */
+  pullRequests: z.array(pullRequest).optional(),
   archived: z.boolean(),
   createdAt: when,
   completedAt: when.nullable(),
@@ -562,6 +603,8 @@ export const issueActivity = z.object({
       comment,
       entry.extend({
         kind: z.literal('change'),
+        /** It happened on GitHub. "by" is who connected it. */
+        throughGithub: z.boolean(),
         action: z.string(),
         field: z.string().nullable(),
         oldValue: z.unknown(),
@@ -573,6 +616,8 @@ export const issueActivity = z.object({
   more: z.boolean(),
 });
 const change = entry.extend({
+  /** It happened on GitHub. "by" is who connected it. */
+  throughGithub: z.boolean(),
   /** The token it came through, to group one Claude's changes. Empty for a person's own. */
   tokenId: id.nullable(),
   action: z.string(),

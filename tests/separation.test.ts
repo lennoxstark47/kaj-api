@@ -41,7 +41,18 @@ beforeAll(async () => {
          select $1, id, 77, 'shebok-health/web-shop', true from account returning id),
        going as (
          insert into github_sign_ins (workspace_id, user_id, state_hash, session_hash, expires_at)
-         values ($1, $3, $4, 'x', now()))
+         values ($1, $3, $4, 'x', now())),
+       pull as (
+         insert into pull_requests (workspace_id, repository_id, number, title, branch, base_branch, author,
+           state, review, checks, from_fork, head_commit, commit_count, opened_at, github_updated_at, read_at, checks_read_at)
+         select $1, id, 1, 'MED-1', 'x', 'main', 'priya-sen', 'open', 'none', 'none', false, 'abc', 1, now(), now(), now(), now()
+         from repository returning id),
+       written as (
+         insert into pull_request_commits (workspace_id, pull_request_id, position, sha, message, author, committed_at)
+         select $1, id, 0, 'abc', 'First', 'priya-sen', now() from pull),
+       linked as (
+         insert into issue_pull_requests (workspace_id, issue_id, pull_request_id)
+         select $1, i.id, pull.id from pull, issues i where i.workspace_id = $1 limit 1)
        insert into project_repositories (workspace_id, project_id, repository_id)
        select $1, $5, id from repository`,
       [
@@ -87,6 +98,9 @@ const tenantTables = [
   'github_installations',
   'github_repositories',
   'project_repositories',
+  'pull_requests',
+  'pull_request_commits',
+  'issue_pull_requests',
   'github_sign_ins',
 ];
 

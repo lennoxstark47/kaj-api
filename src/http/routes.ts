@@ -4,6 +4,7 @@ import * as auth from '../services/auth.js';
 import * as changes from '../services/changes.js';
 import * as comments from '../services/comments.js';
 import * as github from '../services/github/connect.js';
+import * as linking from '../services/github/linking.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
@@ -19,6 +20,7 @@ import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.j
 
 const keyParam = z.object({ key: z.string() });
 const idParam = z.object({ id: z.uuid() });
+const linkParams = z.object({ key: z.string(), id: z.uuid() });
 const keyAndIdParams = z.object({ key: z.string(), id: z.uuid() });
 
 const weekParams = z.object({ key: z.string(), week: c.monday });
@@ -574,6 +576,28 @@ export const routes: Route[] = [
     'comment.create',
     { summary: 'Delete your own comment', params: idParam },
     ({ params }, ctx) => comments.deleteComment(ctx, params.id),
+  ),
+
+  // Pull requests
+  workspaceRoute(
+    'post',
+    '/issues/:key/pull-requests',
+    'issue.write',
+    {
+      summary: 'Link a pull request to an issue by its address on GitHub',
+      params: keyParam,
+      body: c.linkPullRequestBody,
+      response: c.issue,
+      status: 201,
+    },
+    ({ params, body }, ctx) => linking.linkPullRequest(ctx, params.key, body.url),
+  ),
+  workspaceRoute(
+    'delete',
+    '/issues/:key/pull-requests/:id',
+    'issue.write',
+    { summary: 'Unlink a pull request. Its key does not bring it back', params: linkParams },
+    ({ params }, ctx) => linking.unlinkPullRequest(ctx, params.key, params.id),
   ),
 
   // Time

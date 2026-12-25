@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { and, asc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { config } from '../../config.js';
 import type {
@@ -20,11 +20,13 @@ import {
 import { record } from '../activity.js';
 import type { Ctx } from '../context.js';
 import { conflict, invalid, notFound } from '../errors.js';
+import { addJobOnce } from '../jobs.js';
 import { requirePermission } from '../permissions.js';
 import { findProject } from '../projects.js';
 import { hashToken, newToken } from '../secrets.js';
 import { whileWaiting, whoSignedIn } from './api.js';
 import { markRemoved, readInstallation, saveInstallation, uninstall } from './installations.js';
+import { repositoryJob } from './kinds.js';
 import { githubSettings } from './settings.js';
 
 /*
@@ -302,7 +304,11 @@ export async function chooseRepositories(
   await withWorkspace(ctx, async (tx) => {
     const project = await findProject(tx, ctx, key, { lock: true });
     const wanted = await tx
-      .select({ id: githubRepositories.id, name: githubRepositories.name })
+      .select({
+        id: githubRepositories.id,
+        name: githubRepositories.name,
+        githubId: githubRepositories.githubId,
+      })
       .from(githubRepositories)
       .where(and(inArray(githubRepositories.id, ids), isNull(githubRepositories.removedAt)));
     if (wanted.length < ids.length) {
@@ -312,19 +318,23 @@ export async function chooseRepositories(
       .select({ id: githubRepositories.id, name: githubRepositories.name })
       .from(projectRepositories)
       .innerJoin(githubRepositories, eq(githubRepositories.id, projectRepositories.repositoryId))
-      .where(eq(projectRepositories.projectId, project.id));
+      // One that Kaj can't read now isn't in the list that the admin sees, so it stays as it was.
+      .where(
+        and(eq(projectRepositories.projectId, project.id), isNull(githubRepositories.removedAt)),
+      );
     const had = new Set(before.map((one) => one.id));
     const added = wanted.filter((one) => !had.has(one.id));
     const dropped = before.filter((one) => !ids.includes(one.id));
     if (added.length + dropped.length === 0) return;
-    await tx
-      .delete(projectRepositories)
-      .where(
-        and(
-          eq(projectRepositories.projectId, project.id),
-          ids.length > 0 ? notInArray(projectRepositories.repositoryId, ids) : undefined,
+    await tx.delete(projectRepositories).where(
+      and(
+        eq(projectRepositories.projectId, project.id),
+        inArray(
+          projectRepositories.repositoryId,
+          dropped.map((one) => one.id),
         ),
-      );
+      ),
+    );
     if (added.length > 0) {
       await tx.insert(projectRepositories).values(
         added.map((one) => ({
@@ -333,6 +343,10 @@ export async function chooseRepositories(
           repositoryId: one.id,
         })),
       );
+    }
+    // Also when another project uses it already, because this project's keys weren't looked for.
+    for (const { githubId } of added) {
+      await addJobOnce(tx, ctx.workspaceId, repositoryJob, { repository: githubId });
     }
     const names = (list: { name: string }[]) => list.map((one) => one.name).sort();
     await record(tx, ctx, {

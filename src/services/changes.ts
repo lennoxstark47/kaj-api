@@ -27,6 +27,7 @@ async function selectChanges(
       at: activity.createdAt,
       by: { id: users.id, name: users.name },
       tokenId: activity.accessTokenId,
+      onGithub: isNotNull(activity.githubInstallationId).mapWith(Boolean),
       action: activity.action,
       field: activity.field,
       oldValue: activity.oldValue,
@@ -60,10 +61,11 @@ async function selectChanges(
     .limit(limit + 1);
   const shown = rows.slice(0, limit);
   return {
-    changes: shown.map(({ at, projectKey, issue, ...row }) => ({
+    changes: shown.map(({ at, projectKey, issue, onGithub, ...row }) => ({
       ...row,
       at: at.toISOString(),
       throughClaude: row.tokenId !== null,
+      throughGithub: onGithub,
       project: projectKey,
       issue: issue && {
         key: `${projectKey}-${issue.number}`,
@@ -75,12 +77,13 @@ async function selectChanges(
   };
 }
 
-const through = (by: 'everyone' | 'people' | 'claude') =>
-  by === 'everyone'
-    ? undefined
-    : by === 'claude'
-      ? isNotNull(activity.accessTokenId)
-      : isNull(activity.accessTokenId);
+/** Changes from GitHub carry the person who connected it, but that person didn't make them. */
+const through = {
+  everyone: undefined,
+  claude: isNotNull(activity.accessTokenId),
+  github: isNotNull(activity.githubInstallationId),
+  people: and(isNull(activity.accessTokenId), isNull(activity.githubInstallationId)),
+};
 
 const kinds = {
   any: undefined,
@@ -107,7 +110,7 @@ export async function getProjectActivity(
     const where = [
       eq(activity.projectId, project.id),
       visibleHistory(ctx, [project]),
-      through(by),
+      through[by],
       kinds[change],
       days ? sql`${activity.createdAt} > now() - make_interval(days => ${days})` : undefined,
     ];
@@ -123,7 +126,7 @@ export type ChangeSearch = {
   project?: string | undefined;
   issue?: string | undefined;
   actor?: string | undefined;
-  via?: 'claude' | 'web' | undefined;
+  via?: 'claude' | 'web' | 'github' | undefined;
   since?: string | undefined;
   limit: number;
   cursor?: string | undefined;
@@ -139,7 +142,7 @@ export async function searchChanges(ctx: Ctx, input: ChangeSearch) {
     const where: (SQL | undefined)[] = [
       ids.length > 0 ? inArray(activity.projectId, ids) : sql`false`,
       visibleHistory(ctx, inside),
-      through(input.via === 'claude' ? 'claude' : input.via === 'web' ? 'people' : 'everyone'),
+      through[input.via === 'web' ? 'people' : (input.via ?? 'everyone')],
     ];
     if (input.issue) {
       where.push(eq(activity.issueId, (await findIssue(tx, ctx, input.issue)).issue.id));

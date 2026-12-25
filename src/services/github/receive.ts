@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { database, withFoundWorkspace, type Tx } from '../../db/client.js';
 import { invalid } from '../errors.js';
 import { addJobOnce } from '../jobs.js';
-import { checksJob, commitNumber, installationJob, pullRequestJob } from './jobs.js';
+import { checksJob, commitNumber, installationJob, pullRequestJob } from './kinds.js';
 
 /*
  * Messages from GitHub, after their signature was checked. Only numbers are taken from a message.

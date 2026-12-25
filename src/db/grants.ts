@@ -26,8 +26,13 @@ const tablePrivileges: Record<string, string> = {
   jobs: 'select, insert, update (run_at, taken_until, attempts, finished_at, failed_at)',
   github_installations:
     'select, insert, update (account_name, account_type, read_at, suspended_at, removed_at)',
-  github_repositories: 'select, insert, update (github_installation_id, name, private, removed_at)',
+  github_repositories:
+    'select, insert, update (github_installation_id, name, private, read_at, removed_at)',
   project_repositories: 'select, insert, delete',
+  pull_requests:
+    'select, insert, update (title, branch, base_branch, author, state, review, checks, from_fork, head_commit, commit_count, merged_at, closed_at, github_updated_at, read_at, checks_read_at)',
+  pull_request_commits: 'select, insert, delete',
+  issue_pull_requests: 'select, insert, update (added_by_hand, removed_by_hand), delete',
   github_sign_ins: 'select, insert, delete',
   github_deliveries: '', // only through functions
   github_new_installations: '', // only through functions

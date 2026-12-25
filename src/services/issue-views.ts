@@ -15,6 +15,7 @@ import {
 } from '../db/schema.js';
 import type { Ctx } from './context.js';
 import { notFound } from './errors.js';
+import { pullsOnCards, pullsOnIssue } from './github/pull-views.js';
 import { permissionsInProject } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
 import { summarise } from './sprint-views.js';
@@ -120,10 +121,16 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     })
     .from(activity)
     .innerJoin(users, eq(users.id, activity.actorId))
-    // Not everyone may know that someone logged time.
-    .where(and(eq(activity.issueId, issueId), sql`${activity.action} not like 'time.%'`))
+    // Not everyone may know about time or pull requests, and neither changes the issue itself.
+    .where(
+      and(
+        eq(activity.issueId, issueId),
+        sql`split_part(${activity.action}, '.', 1) not in ('time', 'development')`,
+      ),
+    )
     .orderBy(desc(activity.createdAt))
     .limit(1);
+  const pullRequests = await pullsOnIssue(tx, ctx, project, issueId);
   return {
     id: issue.id,
     key: keyOf(issue.number),
@@ -147,6 +154,7 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
       ...child,
       claude: showMark(claude),
     })),
+    ...(pullRequests ? { pullRequests } : {}),
     version: issue.version,
     archived: issue.archivedAt !== null,
     createdAt: issue.createdAt.toISOString(),
@@ -194,6 +202,7 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       .orderBy(asc(statuses.position));
     const rows = await tx
       .select({
+        id: issues.id,
         statusId: issues.statusId,
         number: issues.number,
         type: issues.type,
@@ -220,13 +229,21 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       .orderBy(asc(issues.rank));
     const hasIssues = rows.length > 0 || (await tx.$count(issues, here)) > 0;
 
-    const cards = rows.map(({ statusId, number, parent, claude, ...card }) => ({
+    const pulls = await pullsOnCards(
+      tx,
+      ctx,
+      project,
+      rows.map((row) => row.id),
+    );
+
+    const cards = rows.map(({ id, statusId, number, parent, claude, ...card }) => ({
       statusId,
       card: {
         ...card,
         claude: showMark(claude),
         key: `${project.key}-${number}`,
         parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
+        ...(pulls.has(id) ? { pullRequests: pulls.get(id)! } : {}),
       },
     }));
     return {
@@ -300,6 +317,7 @@ export async function getIssueActivity(
         at: change.createdAt.toISOString(),
         by,
         throughClaude: change.accessTokenId !== null,
+        throughGithub: change.githubInstallationId !== null,
         action: change.action,
         field: change.field,
         oldValue: change.oldValue,

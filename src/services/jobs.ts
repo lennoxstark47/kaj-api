@@ -20,6 +20,11 @@ export type JobKind<P extends Record<string, string | number> = Record<string, s
   payload: z.ZodType<P>;
   run: (job: Job, payload: P) => Promise<void>;
 };
+/** Enough to save a job, for code that doesn't need to know how it is done. */
+export type JobName<P extends Record<string, string | number>> = Pick<
+  JobKind<P>,
+  'name' | 'payload'
+>;
 // Kinds with different payloads, in one list.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyJobKind = JobKind<any>;
@@ -28,7 +33,7 @@ export type AnyJobKind = JobKind<any>;
 export async function addJob<P extends Record<string, string | number>>(
   tx: Tx,
   workspaceId: string,
-  kind: JobKind<P>,
+  kind: JobName<P>,
   payload: P,
 ) {
   await tx
@@ -43,7 +48,7 @@ export async function addJob<P extends Record<string, string | number>>(
 export async function addJobOnce<P extends Record<string, string | number>>(
   tx: Tx,
   workspaceId: string,
-  kind: JobKind<P>,
+  kind: JobName<P>,
   payload: P,
 ) {
   const same = and(

@@ -78,6 +78,13 @@
       "when": 1798207167828,
       "tag": "0010_github_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798211689869,
+      "tag": "0011_pull_requests",
+      "breakpoints": true
     }
   ]
 }

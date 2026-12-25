@@ -157,8 +157,8 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
             'throughClaude', a.access_token_id is not null)
           from activity a join users u on u.id = a.actor_id
           where a.workspace_id = ${projects.workspaceId} and a.project_id = ${projects.id}
-            -- Not everyone may know that someone logged time.
-            and a.action not like 'time.%' and a.action not like 'timesheet.%'
+            -- Not everyone may know about time or pull requests.
+            and split_part(a.action, '.', 1) not in ('time', 'timesheet', 'development')
           order by a.created_at desc limit 1)`,
       })
       .from(projects)

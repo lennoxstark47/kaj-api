@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startSession } from '../src/services/auth.js';
 import { patience } from '../src/services/github/connect.js';
-import { installationJob } from '../src/services/github/jobs.js';
+import { refreshInstallation } from '../src/services/github/installations.js';
 import {
   beginConnecting,
   connectGithub,
@@ -49,10 +49,7 @@ const historyOf = (of: World) =>
   );
 /** What the job after a message does. */
 const refresh = (installation: number, of = world) =>
-  installationJob.run(
-    { id: randomUUID(), workspaceId: of.workspaceId, attempt: 1 },
-    { installation },
-  );
+  refreshInstallation({ id: randomUUID(), workspaceId: of.workspaceId }, installation);
 
 describe('connecting', () => {
   it('goes to GitHub twice, and then shows the account and its repositories', async () => {

@@ -1,9 +1,9 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { withWorkspace, type Tx } from '../../db/client.js';
-import { githubInstallations, githubRepositories } from '../../db/schema.js';
+import { githubInstallations, githubRepositories, projectRepositories } from '../../db/schema.js';
 import { record } from '../activity.js';
-import type { Job } from '../jobs.js';
+import { addJobOnce, type Job } from '../jobs.js';
 import {
   appToken,
   askAsInstallation,
@@ -13,6 +13,7 @@ import {
   readAnswer,
   requireSettings,
 } from './api.js';
+import { repositoryJob } from './kinds.js';
 import { githubSettings } from './settings.js';
 
 /* What Kaj knows about a GitHub account that was connected, and keeping that up to date. */
@@ -104,7 +105,14 @@ export async function saveInstallation(
 ) {
   const { repositories, ...values } = found;
   await tx.update(githubInstallations).set(values).where(eq(githubInstallations.id, row.id));
-  if (!repositories) return;
+  if (!repositories) {
+    // Whatever happens while it is paused is missed, so everything is read again afterwards.
+    await tx
+      .update(githubRepositories)
+      .set({ readAt: null })
+      .where(eq(githubRepositories.githubInstallationId, row.id));
+    return;
+  }
   for (let start = 0; start < repositories.length; start += 1000) {
     await tx
       .insert(githubRepositories)
@@ -132,12 +140,24 @@ export async function saveInstallation(
     row.id,
     sql`${githubRepositories.githubId} <> all(${sql.param(stillThere)}::bigint[])`,
   );
+  const unread = await tx
+    .selectDistinct({ repository: githubRepositories.githubId })
+    .from(githubRepositories)
+    .innerJoin(projectRepositories, eq(projectRepositories.repositoryId, githubRepositories.id))
+    .where(
+      and(
+        eq(githubRepositories.githubInstallationId, row.id),
+        isNull(githubRepositories.removedAt),
+        isNull(githubRepositories.readAt),
+      ),
+    );
+  for (const payload of unread) await addJobOnce(tx, row.workspaceId, repositoryJob, payload);
 }
 
 const removeRepositories = (tx: Tx, installationId: string, which = sql`true`) =>
   tx
     .update(githubRepositories)
-    .set({ removedAt: new Date() })
+    .set({ removedAt: new Date(), readAt: null })
     .where(
       and(
         eq(githubRepositories.githubInstallationId, installationId),
@@ -158,7 +178,10 @@ export async function markRemoved(tx: Tx, id: string) {
 }
 
 /** The job after a message about an installation, or about which repositories it has. */
-export async function refreshInstallation(job: Job, installation: number) {
+export async function refreshInstallation(
+  job: Pick<Job, 'id' | 'workspaceId'>,
+  installation: number,
+) {
   if (!githubSettings()) return;
   const readAt = new Date();
   const found = await readInstallation(installation);

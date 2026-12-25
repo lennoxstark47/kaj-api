@@ -746,6 +746,8 @@ export const githubRepositories = pgTable(
     /** With its account, such as shebok-health/order-service. */
     name: text('name').notNull(),
     private: boolean('private').notNull(),
+    /** When its open pull requests were last read. Empty when they must be read again. */
+    readAt: at('read_at'),
     /** Kaj can't read it any more. */
     removedAt: at('removed_at'),
   },
@@ -786,6 +788,108 @@ export const projectRepositories = pgTable(
       foreignColumns: [githubRepositories.workspaceId, githubRepositories.id],
     }),
     inWorkspace(),
+  ],
+);
+
+/** How a pull request was when Kaj last read it. Its description is only searched for keys, and not kept. */
+export const pullRequests = pgTable(
+  'pull_requests',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    repositoryId: uuid('repository_id').notNull(),
+    number: integer('number').notNull(),
+    title: text('title').notNull(),
+    branch: text('branch').notNull(),
+    baseBranch: text('base_branch').notNull(),
+    author: text('author').notNull(),
+    state: text('state', { enum: ['draft', 'open', 'merged', 'closed'] }).notNull(),
+    review: text('review', { enum: ['none', 'waiting', 'approved', 'changes'] }).notNull(),
+    checks: text('checks', { enum: ['none', 'running', 'passed', 'failed'] }).notNull(),
+    fromFork: boolean('from_fork').notNull(),
+    headCommit: text('head_commit').notNull(),
+    /** Can be more than the commits that are kept. GitHub gives at most 250. */
+    commitCount: integer('commit_count').notNull(),
+    openedAt: at('opened_at').notNull(),
+    mergedAt: at('merged_at'),
+    closedAt: at('closed_at'),
+    githubUpdatedAt: at('github_updated_at').notNull(),
+    /** From before GitHub was asked. An answer that was asked for earlier is out of date. */
+    readAt: at('read_at').notNull(),
+    checksReadAt: at('checks_read_at').notNull(),
+  },
+  (t) => [
+    unique('pull_requests_workspace_id').on(t.workspaceId, t.id),
+    unique('pull_requests_number').on(t.repositoryId, t.number),
+    index('pull_requests_commit').on(t.repositoryId, t.headCommit),
+    foreignKey({
+      name: 'pull_requests_repository',
+      columns: [t.workspaceId, t.repositoryId],
+      foreignColumns: [githubRepositories.workspaceId, githubRepositories.id],
+    }),
+    inWorkspace(),
+    check('pull_requests_state', sql`state in ('draft', 'open', 'merged', 'closed')`),
+    check('pull_requests_review', sql`review in ('none', 'waiting', 'approved', 'changes')`),
+    check('pull_requests_checks', sql`checks in ('none', 'running', 'passed', 'failed')`),
+  ],
+);
+
+export const pullRequestCommits = pgTable(
+  'pull_request_commits',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    /** Oldest first, as GitHub gives them. */
+    position: integer('position').notNull(),
+    sha: text('sha').notNull(),
+    /** The first line only. */
+    message: text('message').notNull(),
+    author: text('author').notNull(),
+    committedAt: at('committed_at').notNull(),
+  },
+  (t) => [
+    unique('pull_request_commits_position').on(t.pullRequestId, t.position),
+    foreignKey({
+      name: 'pull_request_commits_link',
+      columns: [t.workspaceId, t.pullRequestId],
+      foreignColumns: [pullRequests.workspaceId, pullRequests.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** Neither mark means that the issue's key was found in the pull request. */
+export const issuePullRequests = pgTable(
+  'issue_pull_requests',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    /** Stays, whatever the pull request says. */
+    addedByHand: boolean('added_by_hand').notNull().default(false),
+    /** Hidden, and kept so that the key doesn't bring it back. */
+    removedByHand: boolean('removed_by_hand').notNull().default(false),
+  },
+  (t) => [
+    unique('issue_pull_requests_pair').on(t.issueId, t.pullRequestId),
+    index('issue_pull_requests_pull_request').on(t.pullRequestId),
+    foreignKey({
+      name: 'issue_pull_requests_issue',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    foreignKey({
+      name: 'issue_pull_requests_link',
+      columns: [t.workspaceId, t.pullRequestId],
+      foreignColumns: [pullRequests.workspaceId, pullRequests.id],
+    }),
+    inWorkspace(),
+    check('issue_pull_requests_marks', sql`not (added_by_hand and removed_by_hand)`),
   ],
 );
 
