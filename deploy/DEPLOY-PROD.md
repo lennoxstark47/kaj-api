@@ -6,7 +6,8 @@
 
 - Company name, a short name for addresses in small letters (such as `kaaj`), and time zone (such as `Asia/Kolkata`)
 - The first admin's name and email
-- Email sending (SMTP), if they have it. It can be added later
+- Email sending (SMTP). It can be added later, but before other people are invited: without it nobody can reset a forgotten password
+- Whether they merged `dev` into `prod` and pushed it, in both repositories. An older `prod` lacks files that this guide needs
 
 ## 1. Look before changing anything
 
@@ -23,7 +24,7 @@ git clone --branch prod git@github.com:lennoxstark47/kaj-api.git /opt/kaj/prod
 
 If the server can't read the repository, make a key with `ssh-keygen -t ed25519 -f ~/.ssh/kaj_deploy -N "" -C kaj-server`, and show the user `~/.ssh/kaj_deploy.pub`. They add it on GitHub under the repository's Settings, Deploy keys, **without** write access. Clone with `GIT_SSH_COMMAND="ssh -i ~/.ssh/kaj_deploy -o IdentitiesOnly=yes"` in front, then run `git -C /opt/kaj/prod config core.sshCommand "ssh -i ~/.ssh/kaj_deploy -o IdentitiesOnly=yes"`.
 
-**Check:** `git -C /opt/kaj/prod branch --show-current` says `prod`.
+**Check:** `git -C /opt/kaj/prod branch --show-current` says `prod`, and `ls /opt/kaj/prod/deploy/update.sh /opt/kaj/prod/deploy/apache/kaj-api.kaaj.space.conf` shows both files. If one is missing, stop: the user has to merge `dev` into `prod` first.
 
 ## 3. nginx
 
@@ -33,12 +34,17 @@ It runs from the development copy. Move it to this one, with the same secrets, s
 cp -p /root/kaj-api/deploy/nginx/.env /opt/kaj/prod/deploy/nginx/.env
 cd /opt/kaj/prod/deploy/nginx
 docker compose up -d --force-recreate
-mv /root/kaj-api/deploy/nginx/.env /root/kaj-api/deploy/nginx/.env.moved-to-prod
 ```
 
-From now on, run nginx only from here. If there is no development on this server, run `./make-env.sh nginx` in `/opt/kaj/prod/deploy` instead of the first line, and leave out the last.
+If there is no development on this server, run `./make-env.sh nginx` in `/opt/kaj/prod/deploy` instead of the first line.
 
 **Check:** `curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: api.kaaj.space' http://127.0.0.1:4100/` gives `403`, and `https://dev-api.kaaj.space/api/v1/health` still gives `{"ok":true}`.
+
+If the check fails, start nginx from development again: `cd /root/kaj-api/deploy/nginx && docker compose up -d --force-recreate`. If it passes, put development's file aside, and from now on run nginx only from here:
+
+```sh
+mv /root/kaj-api/deploy/nginx/.env /root/kaj-api/deploy/nginx/.env.moved-to-prod
+```
 
 ## 4. The database and the API
 
@@ -119,6 +125,9 @@ When CloudFront works, run the final check:
 - `curl -s https://www.kaaj.space/api/v1/health` gives `{"ok":true}`.
 - `curl -s -o /dev/null -w '%{http_code}\n' https://www.kaaj.space/api/v1/me` gives `401`, not `403`. A 403 means CloudFront isn't sending the right secret.
 - The user can sign in, create a project, and connect Claude Code with the command on the Claude connection screen.
+- An invitation and a password reset arrive by email, before other people are invited.
+
+Then the user can turn on the [pipeline](PIPELINE.md) for production.
 
 ## Update
 
