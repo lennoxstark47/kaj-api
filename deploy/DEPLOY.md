@@ -14,7 +14,7 @@ When an environment works, [PIPELINE.md](PIPELINE.md) makes GitHub update it aft
 | Web app, on CloudFront | `https://dev.kaaj.space`                                           | `https://www.kaaj.space`                       |
 | API, on this server    | `dev-api.kaaj.space`                                               | `api.kaaj.space`                               |
 | Branch                 | `dev`                                                              | `prod`                                         |
-| Folder                 | `/opt/kaj/dev`                                                     | `/opt/kaj/prod`                                |
+| Folder                 | `/root/kaj-api`                                                    | `/opt/kaj/prod`                                |
 | Database               | The container that exists already, `kaj-db-server`, database `dev` | A new one, which nothing outside Kaj can reach |
 
 ```

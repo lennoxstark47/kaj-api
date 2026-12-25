@@ -30,10 +30,10 @@ If the server can't read the repository, make a key with `ssh-keygen -t ed25519 
 It runs from the development copy. Move it to this one, with the same secrets, so that work on development can't change production. Both APIs are away for a few seconds.
 
 ```sh
-cp -p /opt/kaj/dev/deploy/nginx/.env /opt/kaj/prod/deploy/nginx/.env
+cp -p /root/kaj-api/deploy/nginx/.env /opt/kaj/prod/deploy/nginx/.env
 cd /opt/kaj/prod/deploy/nginx
 docker compose up -d --force-recreate
-mv /opt/kaj/dev/deploy/nginx/.env /opt/kaj/dev/deploy/nginx/.env.moved-to-prod
+mv /root/kaj-api/deploy/nginx/.env /root/kaj-api/deploy/nginx/.env.moved-to-prod
 ```
 
 From now on, run nginx only from here. If there is no development on this server, run `./make-env.sh nginx` in `/opt/kaj/prod/deploy` instead of the first line, and leave out the last.

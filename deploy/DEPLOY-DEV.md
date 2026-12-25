@@ -16,20 +16,19 @@
 ## 2. Get the code
 
 ```sh
-sudo mkdir -p /opt/kaj && sudo chown "$USER" /opt/kaj
-git clone --branch dev git@github.com:lennoxstark47/kaj-api.git /opt/kaj/dev
+git clone --branch dev git@github.com:lennoxstark47/kaj-api.git /root/kaj-api
 ```
 
-If the server can't read the repository, make a key with `ssh-keygen -t ed25519 -f ~/.ssh/kaj_deploy -N "" -C kaj-server`, and show the user `~/.ssh/kaj_deploy.pub`. They add it on GitHub under the repository's Settings, Deploy keys, **without** write access. Clone with `GIT_SSH_COMMAND="ssh -i ~/.ssh/kaj_deploy -o IdentitiesOnly=yes"` in front, then run `git -C /opt/kaj/dev config core.sshCommand "ssh -i ~/.ssh/kaj_deploy -o IdentitiesOnly=yes"`.
+If the server can't read the repository, make a key with `ssh-keygen -t ed25519 -f ~/.ssh/kaj_deploy -N "" -C kaj-server`, and show the user `~/.ssh/kaj_deploy.pub`. They add it on GitHub under the repository's Settings, Deploy keys, **without** write access. Clone with `GIT_SSH_COMMAND="ssh -i ~/.ssh/kaj_deploy -o IdentitiesOnly=yes"` in front, then run `git -C /root/kaj-api config core.sshCommand "ssh -i ~/.ssh/kaj_deploy -o IdentitiesOnly=yes"`.
 
-**Check:** `git -C /opt/kaj/dev branch --show-current` says `dev`.
+**Check:** `git -C /root/kaj-api branch --show-current` says `dev`.
 
 ## 3. nginx
 
 Start it first, because it makes the networks that the APIs join.
 
 ```sh
-cd /opt/kaj/dev/deploy
+cd /root/kaj-api/deploy
 ./make-env.sh nginx
 cd nginx && docker compose up -d
 ```
@@ -42,7 +41,7 @@ The file also gets a secret for production, and nginx knows production's name. B
 
 ```sh
 sudo apache2ctl -S > /tmp/apache-before.txt 2>&1
-sudo cp /opt/kaj/dev/deploy/apache/dev-api.kaaj.space.conf /etc/apache2/sites-available/
+sudo cp /root/kaj-api/deploy/apache/dev-api.kaaj.space.conf /etc/apache2/sites-available/
 apache2ctl -M | grep -E 'proxy_module|proxy_http_module'
 sudo a2ensite dev-api.kaaj.space
 sudo apache2ctl configtest && sudo systemctl reload apache2
@@ -67,11 +66,11 @@ sudo ls -l /var/backups/kaj/dev-before-update.dump     # must not be 0 bytes
 docker network create kaj-dev-db
 docker network connect --alias db kaj-dev-db kaj-db-server
 
-cd /opt/kaj/dev/deploy
+cd /root/kaj-api/deploy
 ./make-env.sh dev
 ```
 
-The **user** now fills in `DB_OWNER_PASSWORD` and `DB_APP_PASSWORD` in `/opt/kaj/dev/deploy/.env`, with an editor. Then:
+The **user** now fills in `DB_OWNER_PASSWORD` and `DB_APP_PASSWORD` in `/root/kaj-api/deploy/.env`, with an editor. Then:
 
 ```sh
 docker compose config -q
@@ -80,7 +79,7 @@ docker compose up -d
 docker compose ps -a
 ```
 
-For email, the user puts `SMTP_URL` and `MAIL_FROM` in `/opt/kaj/dev/deploy/.env` themselves, with an editor. The file explains the format. Then run `docker compose up -d` again.
+For email, the user puts `SMTP_URL` and `MAIL_FROM` in `/root/kaj-api/deploy/.env` themselves, with an editor. The file explains the format. Then run `docker compose up -d` again.
 
 **Check, all of these:**
 
@@ -106,7 +105,7 @@ docker exec kaj-db-server sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d dev -At
 - **No workspace:** ask the user for a company name, a short name in small letters, a time zone, and the admin's name and email. The next command shows the admin's password once, so the **user** runs it in their own terminal, not you:
 
   ```sh
-  cd /opt/kaj/dev/deploy
+  cd /root/kaj-api/deploy
   docker compose run --rm setup node dist/cli.js workspace create \
     --slug example --name "Example Ltd" --time-zone Asia/Kolkata \
     --admin-email admin@example.com --admin-name "Their Name"
@@ -117,7 +116,7 @@ docker exec kaj-db-server sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d dev -At
 ## 7. Hand over to the user
 
 1. The API is ready, and is the CloudFront origin `dev-api.kaaj.space`.
-2. CloudFront needs the secret as the origin custom header `X-Origin-Secret`. They read it in their own terminal with `grep DEV /opt/kaj/dev/deploy/nginx/.env`.
+2. CloudFront needs the secret as the origin custom header `X-Origin-Secret`. They read it in their own terminal with `grep DEV /root/kaj-api/deploy/nginx/.env`.
 3. The CloudFront steps are in the `kaj-web` repository, in `deploy/CLOUDFRONT.md`. The address is `dev.kaaj.space`.
 
 When CloudFront works, run the final check:
@@ -131,7 +130,7 @@ When CloudFront works, run the final check:
 Once the [pipeline](PIPELINE.md) is on, a push to `dev` does this by itself. By hand:
 
 ```sh
-cd /opt/kaj/dev/deploy
+cd /root/kaj-api/deploy
 docker exec kaj-db-server sh -c 'pg_dump -U "${POSTGRES_USER:-postgres}" -Fc dev' | sudo tee "/var/backups/kaj/dev-$(date +%F-%H%M).dump" > /dev/null
 git rev-parse HEAD          # note it, for going back
 git pull --ff-only

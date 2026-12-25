@@ -71,7 +71,7 @@ main() {
   env=$(sed -n 's/^KAJ_ENV=//p' .env)
   case $env in prod | dev) ;; *) fail "KAJ_ENV in deploy/.env must be prod or dev." ;; esac
   root=$(git rev-parse --show-toplevel)
-  backups=${KAJ_UPDATE_BACKUPS:-$(dirname "$root")/backups/$env}
+  backups=${KAJ_UPDATE_BACKUPS:-/var/backups/kaj/$env}
   image=kaj-api:$env
 
   exec 9> "$root/.git/kaj-update.lock"
