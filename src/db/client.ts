@@ -37,10 +37,31 @@ export function withWorkspace<T>(
   fn: (tx: Tx) => Promise<T>,
 ): Promise<T> {
   return database().transaction(async (tx) => {
-    await tx.execute(
-      sql`select set_config('app.workspace_id', ${ctx.workspaceId}, true), set_config('app.user_id', ${ctx.userId ?? ''}, true)`,
-    );
+    await enterWorkspace(tx, ctx);
     return fn(tx);
+  });
+}
+
+/** From here on, the transaction can only see and change this workspace. */
+async function enterWorkspace(tx: Tx, ctx: { workspaceId: string; userId: string | null }) {
+  await tx.execute(
+    sql`select set_config('app.workspace_id', ${ctx.workspaceId}, true), set_config('app.user_id', ${ctx.userId ?? ''}, true)`,
+  );
+}
+
+/**
+ * For a message whose workspace isn't known until it is looked up, in the same transaction as the
+ * work. find may only use the identity functions. Without a workspace, fn doesn't run.
+ */
+export function withFoundWorkspace(
+  find: (tx: Tx) => Promise<string | null>,
+  fn: (tx: Tx, workspaceId: string) => Promise<void>,
+): Promise<void> {
+  return database().transaction(async (tx) => {
+    const workspaceId = await find(tx);
+    if (workspaceId === null) return;
+    await enterWorkspace(tx, { workspaceId, userId: null });
+    await fn(tx, workspaceId);
   });
 }
 

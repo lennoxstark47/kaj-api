@@ -40,7 +40,10 @@ export async function saveToday(tx: Tx, projectId: string) {
       do update set points_total = excluded.points_total, points_done = excluded.points_done`);
 }
 
-/** Every workspace, one at a time. Running it twice, or in two processes at once, does no harm. */
+/**
+ * Every workspace, one at a time. Running it twice, or in two processes at once, does no harm. It runs
+ * hourly, because midnight comes at a different hour in each time zone.
+ */
 export async function fillAllDays() {
   const { rows } = await database().execute<{ workspace_id: string }>(
     sql`select workspace_id from workspaces_with_active_sprints()`,
@@ -48,13 +51,4 @@ export async function fillAllDays() {
   for (const { workspace_id } of rows) {
     await withWorkspace({ workspaceId: workspace_id, userId: null }, (tx) => fillDays(tx));
   }
-}
-
-/** Hourly, because midnight comes at a different hour in each time zone. Returns how to stop it. */
-export function keepDaysFilled(onError: (error: unknown) => void) {
-  const run = () => void fillAllDays().catch(onError);
-  run();
-  const timer = setInterval(run, 60 * 60 * 1000);
-  timer.unref();
-  return () => clearInterval(timer);
 }

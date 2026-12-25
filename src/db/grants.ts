@@ -23,6 +23,10 @@ const tablePrivileges: Record<string, string> = {
     'select (id, created_at, workspace_id, user_id, name, client_label, scopes, last_used_at, expires_at, revoked_at), insert, update (revoked_at)',
   request_keys: 'select, insert, delete',
   activity: 'select, insert',
+  jobs: 'select, insert, update (run_at, taken_until, attempts, finished_at, failed_at)',
+  github_installations: 'select, insert, update (account_name, suspended_at, removed_at)',
+  github_deliveries: '', // only through functions
+  github_new_installations: '', // only through functions
 };
 
 export async function grantToApp(owner: pg.Client, appUser: string) {

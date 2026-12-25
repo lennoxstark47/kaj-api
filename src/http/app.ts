@@ -9,6 +9,7 @@ import { resolveSession, type Ctx, type Session } from '../services/context.js';
 import { AppError, invalid, notFound } from '../services/errors.js';
 import { toAppError } from './errors.js';
 import { log } from './log.js';
+import { githubRouter } from './github.js';
 import { mcpRouter } from './mcp.js';
 import type { File, Route } from './route.js';
 import { routes as allRoutes } from './routes.js';
@@ -126,6 +127,7 @@ export function createApp(routes: Route[] = allRoutes) {
   });
   // Before the cookie is read, so a session can never work there.
   app.use('/mcp', mcpRouter());
+  app.use('/api/webhooks/github', githubRouter());
   app.use(sameSiteOnly, cookieParser(), express.json({ limit: '200kb' }));
   for (const route of routes) app[route.method](route.path, handle(route));
   app.use(() => {

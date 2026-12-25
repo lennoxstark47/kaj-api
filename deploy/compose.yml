@@ -34,6 +34,13 @@ services:
       DATABASE_URL: postgresql://kaj_app:${DB_APP_PASSWORD}@db:5432/${DB_NAME}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      # Pull requests from GitHub. All six or none. See GITHUB-APP.md.
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       # Two in front: nginx, and Apache on the server. Before them comes the visitor's address.
       TRUST_PROXY: '2'
     # No port on the server: nginx reaches it as prod-api or dev-api. "web" is also for sending email.

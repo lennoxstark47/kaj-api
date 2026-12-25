@@ -27,6 +27,16 @@ beforeAll(async () => {
        values ($1, $2, $3, '2026-12-14', 'submitted')`,
       [world.workspaceId, world.projectId, world.manager.id],
     );
+    // Finished, so that the worker in tests/jobs.test.ts leaves it alone.
+    await asOwner(
+      `insert into jobs (workspace_id, kind, payload, finished_at) values ($1, 'test.none', '{}', now())`,
+      [world.workspaceId],
+    );
+    await asOwner(
+      `insert into github_installations (workspace_id, installation_id, account_name, connected_by)
+       values ($1, $2, 'shebok-health', $3)`,
+      [world.workspaceId, world === a ? 9_000_000_001 : 9_000_000_002, world.admin.id],
+    );
     const token = await newAccessToken(world.manager, world);
     await asOwner(
       `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
@@ -58,6 +68,8 @@ const tenantTables = [
   'sprint_days',
   'time_entries',
   'timesheets',
+  'jobs',
+  'github_installations',
 ];
 
 /** The database's own message. Drizzle wraps it. */
@@ -170,6 +182,8 @@ describe('row-level security', () => {
   it.each([
     ['read sessions', sql`select * from sessions`],
     ['read reset links', sql`select * from password_resets`],
+    ['read GitHub message numbers', sql`select * from github_deliveries`],
+    ['read who installed the app', sql`select * from github_new_installations`],
     ['read token hashes', sql`select token_hash from access_tokens`],
     ['read password hashes', sql`select password_hash from users`],
     ['rewrite history', sql`update activity set action = 'x'`],
@@ -180,6 +194,8 @@ describe('row-level security', () => {
     ['erase daily figures', sql`delete from sprint_days`],
     ['erase time', sql`delete from time_entries`],
     ['erase a timesheet', sql`delete from timesheets`],
+    ['erase a job', sql`delete from jobs`],
+    ['change what a job is about', sql`update jobs set payload = '{}'`],
     ['turn the policies off', sql`alter table projects disable row level security`],
   ])("the app's user can't %s", async (_what, query) => {
     expect(await failure(database().execute(query))).toMatch(/permission denied|must be owner/);

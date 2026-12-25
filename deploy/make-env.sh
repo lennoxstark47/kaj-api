@@ -52,6 +52,14 @@ KAJ_SECRET=$(secret)
 SMTP_URL=
 MAIL_FROM=
 
+# Pull requests from GitHub. All six or none. Steps: GITHUB-APP.md
+GITHUB_APP_ID=
+GITHUB_APP_SLUG=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_PRIVATE_KEY=
+GITHUB_WEBHOOK_SECRET=
+
 END
 if [ "$what" = prod ]; then
   cat >> "$file.new" <<END

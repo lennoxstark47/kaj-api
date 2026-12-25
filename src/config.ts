@@ -1,9 +1,32 @@
+import { createPrivateKey } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
 
 const blankIsMissing = (value: unknown) => (value === '' ? undefined : value);
 const optional = <T extends z.ZodType>(schema: T) =>
   z.preprocess(blankIsMissing, schema.optional());
+
+/** A PEM file, or the same in base64, because a setting is one line. */
+const privateKey = z.string().transform((text, ctx) => {
+  const pem = text.includes('-----BEGIN') ? text : Buffer.from(text, 'base64').toString('utf8');
+  try {
+    return createPrivateKey(pem);
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'is not a private key' });
+    return z.NEVER;
+  }
+});
+const address = z.url().transform((url) => url.replace(/\/+$/, ''));
+
+/** All of these, or none. Without them GitHub is off, and Kaj never contacts it. */
+const githubNames = [
+  'GITHUB_APP_ID',
+  'GITHUB_APP_SLUG',
+  'GITHUB_PRIVATE_KEY',
+  'GITHUB_CLIENT_ID',
+  'GITHUB_CLIENT_SECRET',
+  'GITHUB_WEBHOOK_SECRET',
+] as const;
 
 const schema = z
   .object({
@@ -21,11 +44,29 @@ const schema = z
     /** How many proxies sit in front of the server. Needed to rate limit by the real address. */
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),
     LOG_LEVEL: z.string().default('info'),
+    GITHUB_APP_ID: optional(z.string().regex(/^\d+$/, 'must be a number')),
+    GITHUB_APP_SLUG: optional(
+      z.string().regex(/^[a-z0-9-]+$/, 'has small letters and dashes only'),
+    ),
+    GITHUB_PRIVATE_KEY: optional(privateKey),
+    GITHUB_CLIENT_ID: optional(z.string()),
+    GITHUB_CLIENT_SECRET: optional(z.string()),
+    GITHUB_WEBHOOK_SECRET: optional(z.string().min(20, 'must be at least 20 characters')),
+    /** Only for GitHub Enterprise Server. */
+    GITHUB_URL: z.preprocess(blankIsMissing, address.default('https://github.com')),
+    GITHUB_API_URL: z.preprocess(blankIsMissing, address.default('https://api.github.com')),
   })
   .superRefine((env, ctx) => {
     const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
     if (env.SMTP_URL && !env.MAIL_FROM) refuse('MAIL_FROM is needed when SMTP_URL is set');
+    const missing = githubNames.filter((name) => env[name] === undefined);
+    if (missing.length > 0 && missing.length < githubNames.length) {
+      refuse(`${missing.join(', ')} must be set too, or none of the GitHub settings`);
+    }
     if (env.NODE_ENV === 'production') {
+      if (![env.GITHUB_URL, env.GITHUB_API_URL].every((url) => url.startsWith('https://'))) {
+        refuse('GITHUB_URL and GITHUB_API_URL must use https in production');
+      }
       if (!env.KAJ_URL.startsWith('https://')) refuse('KAJ_URL must use https in production');
       if (env.MAIL_OUTBOX_DIR) refuse('MAIL_OUTBOX_DIR cannot be used in production');
     }

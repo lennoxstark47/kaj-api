@@ -230,8 +230,8 @@ describe('who can see time', () => {
   it('reads the tables only where the rule is applied', async () => {
     const allowed = ['time-access.ts', 'time.ts', 'timesheets.ts', 'reports.ts'];
     for (const dir of ['src/services', 'src/http', 'src/mcp']) {
-      for (const file of await readdir(dir)) {
-        if (allowed.includes(file)) continue;
+      for (const file of await readdir(dir, { recursive: true })) {
+        if (!file.endsWith('.ts') || allowed.includes(file)) continue;
         const code = await readFile(`${dir}/${file}`, 'utf8');
         expect(/\btimeEntries\b|\btime_entries\b/.test(code), file).toBe(false);
       }

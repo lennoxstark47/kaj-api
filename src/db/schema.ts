@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -663,3 +664,79 @@ export const activity = pgTable(
     inWorkspace(),
   ],
 );
+
+/**
+ * Work that happens after a request. A job is saved with the change that needs it, so neither exists
+ * without the other. It holds ids only, never titles or text.
+ */
+export const jobs = pgTable(
+  'jobs',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    kind: text('kind').notNull(),
+    payload: jsonb('payload').$type<Record<string, string | number>>().notNull(),
+    /** Not before this. Later after each error. */
+    runAt: at('run_at').notNull().defaultNow(),
+    /** A worker has it until then. If the server stops, it is free again after that. */
+    takenUntil: at('taken_until'),
+    attempts: integer('attempts').notNull().default(0),
+    finishedAt: at('finished_at'),
+    /** Given up. It stays here, to be counted. */
+    failedAt: at('failed_at'),
+  },
+  (t) => [
+    index('jobs_waiting')
+      .on(t.runAt)
+      .where(sql`finished_at is null and failed_at is null`),
+    inWorkspace(),
+    check('jobs_one_ending', sql`finished_at is null or failed_at is null`),
+  ],
+);
+
+/** GitHub's own numbers are larger than an integer. */
+const githubId = (name: string) => bigint(name, { mode: 'number' });
+
+/** A GitHub account that a workspace connected. One installation belongs to one workspace. */
+export const githubInstallations = pgTable(
+  'github_installations',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    installationId: githubId('installation_id').notNull().unique(),
+    accountName: text('account_name').notNull(),
+    connectedBy: uuid('connected_by').notNull(),
+    /** Paused by its owner on GitHub. */
+    suspendedAt: at('suspended_at'),
+    /** Disconnected here, or uninstalled on GitHub. */
+    removedAt: at('removed_at'),
+  },
+  (t) => [
+    unique('github_installations_workspace_id').on(t.workspaceId, t.id),
+    foreignKey({
+      name: 'github_installations_connected_by',
+      columns: [t.workspaceId, t.connectedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+  ],
+);
+
+// The workspace of these two isn't known yet when a message arrives. Like sessions, the app reaches
+// them only through functions.
+
+/** Messages that were received, so that one sent twice does nothing. Kept for 7 days. */
+export const githubDeliveries = pgTable('github_deliveries', {
+  id: uuid('id').primaryKey(),
+  createdAt: createdAt(),
+}).enableRLS();
+
+/** Who installed the app, according to GitHub's signed message. Kept for a day, to connect with. */
+export const githubNewInstallations = pgTable('github_new_installations', {
+  installationId: githubId('installation_id').primaryKey(),
+  createdAt: createdAt(),
+  accountName: text('account_name').notNull(),
+  installedBy: githubId('installed_by').notNull(),
+}).enableRLS();
