@@ -90,7 +90,7 @@ const kinds = {
   details: or(
     and(eq(activity.action, 'issue.updated'), ne(activity.field, 'status')),
     inArray(activity.action, ['project.renamed', 'project.time_settings']),
-    sql`${activity.action} like 'member.%'`,
+    sql`split_part(${activity.action}, '.', 1) in ('member', 'development')`,
     inArray(activity.action, ['sprint.updated', 'sprint.started', 'sprint.completed']),
   ),
   comments: sql`${activity.action} like 'comment.%'`,

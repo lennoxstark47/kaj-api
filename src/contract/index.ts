@@ -275,6 +275,14 @@ export const listProjectsQuery = z.object({
 
 export const newPasswordRule = newPassword;
 
+export const signInToGithubBody = z.object({
+  /** Both come back from GitHub, in the address. */
+  state: linkToken,
+  installationId: z.int().positive(),
+});
+export const confirmGithubBody = z.object({ state: linkToken, code: linkToken });
+export const chooseRepositoriesBody = z.object({ repositories: z.array(id).max(200) });
+
 // Responses
 export const me = z.object({ id, email: z.string(), name: z.string(), theme });
 export const workspaceSummary = z.object({
@@ -286,6 +294,36 @@ export const workspace = workspaceSummary.extend({
   permissions: z.array(z.string()),
   /** Whether Claude may connect. */
   mcpEnabled: z.boolean(),
+});
+/** A page on GitHub to open next. */
+export const githubAddress = z.object({ url: z.string() });
+export const github = z.object({
+  /** Whether this server has a GitHub App. Without one, nothing can be connected. */
+  available: z.boolean(),
+  accounts: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      connectedBy: z.object({ id, name: z.string() }),
+      connectedAt: when,
+      /** When Kaj last read which repositories it has. */
+      readAt: when,
+      /** Its owner paused Kaj on GitHub, so nothing is updated. */
+      paused: z.boolean(),
+      manageUrl: z.string().nullable(),
+    }),
+  ),
+  repositories: z.array(
+    z.object({
+      id,
+      accountId: id,
+      /** With its account, such as shebok-health/order-service. */
+      name: z.string(),
+      private: z.boolean(),
+      /** The keys of the projects that use it. */
+      projects: z.array(z.string()),
+    }),
+  ),
 });
 export const accessToken = z.object({
   id,

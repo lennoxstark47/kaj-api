@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { expect } from 'vitest';
 import { invite } from '../src/services/people.js';
+import { beginConnecting, connectGithub, sharedGithub, stateIn } from './helpers/github.js';
 import {
+  asOwner,
   createPerson,
   addToWorkspace,
   newAccessToken,
@@ -143,6 +146,51 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       path: `${w.base}/tokens/${(await newAccessToken(w.developer, w)).id}`,
     }),
     expect: { ...everyone(404), developer: 204 },
+  },
+  'GET /github': { request: (w) => ({ path: `${w.base}/github` }), expect: adminsOnly(200) },
+  'POST /github/connect': {
+    request: (w) => ({ path: `${w.base}/github/connect` }),
+    expect: adminsOnly(200),
+  },
+  'POST /github/sign-in': {
+    request: async (w) => {
+      const { body } = await w.admin.post(`${w.base}/github/connect`).expect(200);
+      const state = stateIn((body as { url: string }).url);
+      return { path: `${w.base}/github/sign-in`, body: { state, installationId: 1 } };
+    },
+    expect: adminsOnly(200),
+  },
+  'POST /github/confirm': {
+    request: async (w) => {
+      const github = await sharedGithub();
+      const address = await beginConnecting(w, await github.install(7));
+      return { path: `${w.base}/github/confirm`, body: github.signIn(address, 7) };
+    },
+    expect: adminsOnly(200),
+  },
+  'DELETE /github/:id': {
+    request: async (w) => {
+      const { github, installation } = await connectGithub(await sharedGithub(), w, {
+        login: `account-${randomUUID()}`,
+      });
+      const [row] = await asOwner<{ id: string }>(
+        'select id from github_installations where installation_id = $1',
+        [installation],
+      );
+      expect(github.accounts.map((account) => account.id)).toContain(row!.id);
+      return { path: `${w.base}/github/${row!.id}` };
+    },
+    expect: adminsOnly(204),
+  },
+  'PUT /projects/:key/repositories': {
+    request: async (w) => {
+      const { github } = await connectGithub(await sharedGithub(), w);
+      return {
+        path: `${w.base}/projects/MED/repositories`,
+        body: { repositories: [github.repositories[0]!.id] },
+      };
+    },
+    expect: adminsOnly(204),
   },
   'GET /members': { request: (w) => ({ path: `${w.base}/members` }), expect: everyone(200) },
   'PATCH /members/:id': {

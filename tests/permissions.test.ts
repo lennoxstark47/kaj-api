@@ -16,6 +16,7 @@ const requirements: [row: string, permissions: ProjectPermission[], answers: str
     'yes yes yes',
   ],
   ['Create, change and archive issues', ['issue.write'], 'no yes yes'],
+  ['See pull requests, and what automation rules did', ['development.view'], 'no yes yes'],
   ['Log own time', ['time.log_own'], 'no yes yes'],
   ['Create, start and complete sprints', ['sprint.manage'], 'no no yes'],
   ["See everyone's time", ['time.read_shared'], 'no if-shared yes'],
@@ -42,6 +43,7 @@ const workspaceRequirements: Record<WorkspacePermission, { member: boolean; admi
   'workspace.rename': { member: false, admin: true },
   'workspace.export': { member: false, admin: true },
   'workspace.mcp': { member: false, admin: true },
+  'workspace.integrations': { member: false, admin: true },
   'project.view_all': { member: false, admin: true },
 };
 

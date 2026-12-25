@@ -632,6 +632,8 @@ export const activity = pgTable(
     actorId: uuid('actor_id').notNull(),
     /** Set when the change came through Claude. */
     accessTokenId: uuid('access_token_id'),
+    /** Set when it happened on GitHub. The person is then the one who connected the account. */
+    githubInstallationId: uuid('github_installation_id'),
     requestId: uuid('request_id').notNull(),
     action: text('action').notNull(),
     field: text('field'),
@@ -655,6 +657,11 @@ export const activity = pgTable(
       name: 'activity_actor',
       columns: [t.workspaceId, t.actorId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'activity_github',
+      columns: [t.workspaceId, t.githubInstallationId],
+      foreignColumns: [githubInstallations.workspaceId, githubInstallations.id],
     }),
     foreignKey({
       name: 'activity_token',
@@ -707,7 +714,11 @@ export const githubInstallations = pgTable(
     workspaceId: workspaceId().references(() => workspaces.id),
     installationId: githubId('installation_id').notNull().unique(),
     accountName: text('account_name').notNull(),
+    /** User, Organization or Enterprise, as GitHub calls them. Its settings page depends on it. */
+    accountType: text('account_type').notNull(),
     connectedBy: uuid('connected_by').notNull(),
+    /** When Kaj last asked GitHub about it. An answer that was asked for earlier is out of date. */
+    readAt: at('read_at').notNull().defaultNow(),
     /** Paused by its owner on GitHub. */
     suspendedAt: at('suspended_at'),
     /** Disconnected here, or uninstalled on GitHub. */
@@ -718,6 +729,86 @@ export const githubInstallations = pgTable(
     foreignKey({
       name: 'github_installations_connected_by',
       columns: [t.workspaceId, t.connectedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+  ],
+);
+
+export const githubRepositories = pgTable(
+  'github_repositories',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    githubInstallationId: uuid('github_installation_id').notNull(),
+    githubId: githubId('github_id').notNull(),
+    /** With its account, such as shebok-health/order-service. */
+    name: text('name').notNull(),
+    private: boolean('private').notNull(),
+    /** Kaj can't read it any more. */
+    removedAt: at('removed_at'),
+  },
+  (t) => [
+    unique('github_repositories_workspace_id').on(t.workspaceId, t.id),
+    unique('github_repositories_github_id').on(t.workspaceId, t.githubId),
+    index('github_repositories_installation').on(t.githubInstallationId),
+    foreignKey({
+      name: 'github_repositories_installation_link',
+      columns: [t.workspaceId, t.githubInstallationId],
+      foreignColumns: [githubInstallations.workspaceId, githubInstallations.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** Which repositories a project uses. One repository can serve several projects. */
+export const projectRepositories = pgTable(
+  'project_repositories',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    repositoryId: uuid('repository_id').notNull(),
+  },
+  (t) => [
+    unique('project_repositories_project_repository').on(t.projectId, t.repositoryId),
+    index('project_repositories_repository').on(t.repositoryId),
+    foreignKey({
+      name: 'project_repositories_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'project_repositories_link',
+      columns: [t.workspaceId, t.repositoryId],
+      foreignColumns: [githubRepositories.workspaceId, githubRepositories.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** An admin who is on GitHub right now, connecting an account. Each row works once. */
+export const githubSignIns = pgTable(
+  'github_sign_ins',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    userId: uuid('user_id').notNull(),
+    /** The "state" that GitHub gives back. */
+    stateHash: text('state_hash').notNull().unique(),
+    /** The browser that started it. */
+    sessionHash: text('session_hash').notNull(),
+    /** Empty while they choose repositories, and set while they sign in to prove who they are. */
+    installationId: githubId('installation_id'),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'github_sign_ins_person',
+      columns: [t.workspaceId, t.userId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
     }),
     inWorkspace(),

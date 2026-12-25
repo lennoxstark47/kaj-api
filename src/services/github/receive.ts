@@ -19,7 +19,11 @@ const checkRun = z.object({ ...from, check_run: commit });
 const checkSuite = z.object({ ...from, check_suite: commit });
 const installation = z.object({
   action: z.string(),
-  installation: z.object({ id, account: z.object({ login: z.string() }) }),
+  // An enterprise has a slug in place of a login.
+  installation: z.object({
+    id,
+    account: z.object({ login: z.string().optional(), slug: z.string().optional() }),
+  }),
   sender: z.object({ id }),
 });
 
@@ -63,7 +67,12 @@ function planFor(event: string, message: unknown): Plan | null {
         addJob: (tx, workspaceId) =>
           addJobOnce(tx, workspaceId, installationJob, { installation: which.id }),
         ...(event === 'installation' && action === 'created'
-          ? { installed: { account: which.account.login, by: sender.id } }
+          ? {
+              installed: {
+                account: which.account.login ?? which.account.slug ?? '',
+                by: sender.id,
+              },
+            }
           : {}),
       };
     }

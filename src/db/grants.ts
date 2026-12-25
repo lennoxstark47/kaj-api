@@ -24,7 +24,11 @@ const tablePrivileges: Record<string, string> = {
   request_keys: 'select, insert, delete',
   activity: 'select, insert',
   jobs: 'select, insert, update (run_at, taken_until, attempts, finished_at, failed_at)',
-  github_installations: 'select, insert, update (account_name, suspended_at, removed_at)',
+  github_installations:
+    'select, insert, update (account_name, account_type, read_at, suspended_at, removed_at)',
+  github_repositories: 'select, insert, update (github_installation_id, name, private, removed_at)',
+  project_repositories: 'select, insert, delete',
+  github_sign_ins: 'select, insert, delete',
   github_deliveries: '', // only through functions
   github_new_installations: '', // only through functions
 };

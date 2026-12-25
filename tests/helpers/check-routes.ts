@@ -27,6 +27,9 @@ export const contents = (world: World) =>
      union all select 'k', md5(string_agg(k::text, '|' order by id)) from request_keys k where workspace_id = $1
      union all select 'j', md5(string_agg(j::text, '|' order by id)) from jobs j where workspace_id = $1
      union all select 'gi', md5(string_agg(g::text, '|' order by id)) from github_installations g where workspace_id = $1
+     union all select 'gr', md5(string_agg(g::text, '|' order by id)) from github_repositories g where workspace_id = $1
+     union all select 'pr', md5(string_agg(g::text, '|' order by id)) from project_repositories g where workspace_id = $1
+     union all select 'gs', md5(string_agg(g::text, '|' order by id)) from github_sign_ins g where workspace_id = $1
      union all select 'w', md5(w::text) from workspaces w where id = $1
      union all select 'a', md5(string_agg(a::text, '|' order by id)) from activity a where workspace_id = $1`,
     [world.workspaceId],

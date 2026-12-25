@@ -33,9 +33,24 @@ beforeAll(async () => {
       [world.workspaceId],
     );
     await asOwner(
-      `insert into github_installations (workspace_id, installation_id, account_name, connected_by)
-       values ($1, $2, 'shebok-health', $3)`,
-      [world.workspaceId, world === a ? 9_000_000_001 : 9_000_000_002, world.admin.id],
+      `with account as (
+         insert into github_installations (workspace_id, installation_id, account_name, account_type, connected_by)
+         values ($1, $2, 'shebok-health', 'Organization', $3) returning id),
+       repository as (
+         insert into github_repositories (workspace_id, github_installation_id, github_id, name, private)
+         select $1, id, 77, 'shebok-health/web-shop', true from account returning id),
+       going as (
+         insert into github_sign_ins (workspace_id, user_id, state_hash, session_hash, expires_at)
+         values ($1, $3, $4, 'x', now()))
+       insert into project_repositories (workspace_id, project_id, repository_id)
+       select $1, $5, id from repository`,
+      [
+        world.workspaceId,
+        world === a ? 9_000_000_001 : 9_000_000_002,
+        world.admin.id,
+        world.slug,
+        world.projectId,
+      ],
     );
     const token = await newAccessToken(world.manager, world);
     await asOwner(
@@ -70,6 +85,9 @@ const tenantTables = [
   'timesheets',
   'jobs',
   'github_installations',
+  'github_repositories',
+  'project_repositories',
+  'github_sign_ins',
 ];
 
 /** The database's own message. Drizzle wraps it. */
@@ -177,6 +195,15 @@ describe('row-level security', () => {
       a.workspaceId,
     ]);
     expect(await failure(link)).toContain(rule);
+  });
+
+  it("refuses a project that uses another workspace's repository", async () => {
+    const link = asOwner(
+      `insert into project_repositories (workspace_id, project_id, repository_id)
+       select $1, $2, id from github_repositories where workspace_id = $3`,
+      [a.workspaceId, a.projectId, b.workspaceId],
+    );
+    expect(await failure(link)).toMatch(/project_repositories_link/);
   });
 
   it.each([

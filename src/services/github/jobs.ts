@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { JobKind } from '../jobs.js';
+import { refreshInstallation } from './installations.js';
 
 /*
  * What a message from GitHub leads to. A message is only a hint: each job asks GitHub how things are
@@ -14,7 +15,7 @@ export const pullRequestJob: JobKind<{ repository: number; number: number }> = {
   name: 'github.pull_request',
   payload: z.strictObject({ repository: number, number }),
   run: async () => {
-    // Task 6.4. Until a repository can be connected, no such job exists.
+    // Task 6.4.
   },
 };
 
@@ -31,7 +32,5 @@ export const checksJob: JobKind<{ repository: number; commit: string }> = {
 export const installationJob: JobKind<{ installation: number }> = {
   name: 'github.installation',
   payload: z.strictObject({ installation: number }),
-  run: async () => {
-    // Task 6.3.
-  },
+  run: (job, { installation }) => refreshInstallation(job, installation),
 };

@@ -20,8 +20,8 @@ let foreign: number;
 const connect = async (to: World) => {
   const id = randomInt(10_000_000_000, 90_000_000_000);
   await asOwner(
-    `insert into github_installations (workspace_id, installation_id, account_name, connected_by)
-     values ($1, $2, 'shebok-health', $3)`,
+    `insert into github_installations (workspace_id, installation_id, account_name, account_type, connected_by)
+     values ($1, $2, 'shebok-health', 'Organization', $3)`,
     [to.workspaceId, id, to.admin.id],
   );
   return id;

@@ -3,6 +3,7 @@ import * as c from '../contract/index.js';
 import * as auth from '../services/auth.js';
 import * as changes from '../services/changes.js';
 import * as comments from '../services/comments.js';
+import * as github from '../services/github/connect.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
@@ -222,6 +223,62 @@ export const routes: Route[] = [
     'people.manage',
     { summary: 'Withdraw an invitation', params: idParam },
     ({ params }, ctx) => people.withdrawInvitation(ctx, params.id),
+  ),
+
+  // GitHub
+  workspaceRoute(
+    'get',
+    '/github',
+    'workspace.integrations',
+    { summary: 'List GitHub accounts, their repositories and who uses them', response: c.github },
+    (_call, ctx) => github.getGithub(ctx),
+  ),
+  workspaceRoute(
+    'post',
+    '/github/connect',
+    'workspace.integrations',
+    { summary: 'Start connecting: where to choose repositories', response: c.githubAddress },
+    ({ cookie }, ctx) => github.startConnecting(ctx, cookie.token!),
+  ),
+  workspaceRoute(
+    'post',
+    '/github/sign-in',
+    'workspace.integrations',
+    {
+      summary: 'After choosing repositories: where to sign in at GitHub',
+      body: c.signInToGithubBody,
+      response: c.githubAddress,
+    },
+    ({ body, cookie }, ctx) => github.startSigningIn(ctx, cookie.token!, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/github/confirm',
+    'workspace.integrations',
+    {
+      summary: 'After signing in at GitHub: finish connecting',
+      body: c.confirmGithubBody,
+      response: c.github,
+    },
+    ({ body, cookie }, ctx) => github.finishConnecting(ctx, cookie.token!, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/github/:id',
+    'workspace.integrations',
+    { summary: 'Disconnect a GitHub account, and uninstall Kaj there', params: idParam },
+    ({ params }, ctx) => github.disconnect(ctx, params.id),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/repositories',
+    'workspace.integrations',
+    {
+      summary: 'Choose which repositories a project uses',
+      params: keyParam,
+      body: c.chooseRepositoriesBody,
+    },
+    ({ params, body }, ctx) => github.chooseRepositories(ctx, params.key, body),
   ),
 
   // Projects
