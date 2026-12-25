@@ -581,7 +581,10 @@ export const issue = z.object({
     }),
   ),
   version: z.number(),
-  /** Open ones first, at most 50. Left out for someone who may not see them. */
+  /**
+   * Open ones first, at most 50. Left out for someone who may not see them, and when there are none
+   * and the project uses no repository.
+   */
   pullRequests: z.array(pullRequest).optional(),
   archived: z.boolean(),
   createdAt: when,

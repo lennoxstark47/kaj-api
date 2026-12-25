@@ -384,6 +384,14 @@ const searchIssues = tool({
   },
 });
 
+/** In full, because Claude once called a review that was only "waiting" approved. */
+const reviewWords = {
+  none: 'none',
+  waiting: 'still_needed',
+  approved: 'approved',
+  changes: 'changes_requested',
+} as const satisfies Record<z.infer<typeof c.pullRequest>['review'], string>;
+
 const getIssue = tool({
   name: 'get_issue',
   title: 'Read an issue',
@@ -439,14 +447,13 @@ const getIssue = tool({
           url: z.string(),
           author: z.string().describe('A name on GitHub'),
           state: c.pullRequest.shape.state,
-          review: c.pullRequest.shape.review.describe(
-            'waiting: asked for, not given. changes: a reviewer asked for changes',
-          ),
+          review: z.enum(Object.values(reviewWords)),
           checks: c.pullRequest.shape.checks,
           from_fork: z.boolean(),
-          up_to_date: z
-            .boolean()
-            .describe('false when Kaj can no longer read it, so this is how it last was'),
+          no_longer_updated: z
+            .literal(true)
+            .optional()
+            .describe('Kaj can no longer read it on GitHub, so this is how it last was'),
           updated_at: z.string(),
           merged_at: z.string().nullable(),
           commit_count: z.number(),
@@ -458,7 +465,7 @@ const getIssue = tool({
         }),
       )
       .optional()
-      .describe('Left out if your role may not see them'),
+      .describe('Left out if your role may not see them, or the project uses no repository'),
     comments: z
       .array(z.object({ by: z.string(), at: z.string(), body: z.string() }))
       .describe('Oldest first, written by users'),
@@ -526,10 +533,10 @@ const getIssue = tool({
               url: pull.url,
               author: pull.author,
               state: pull.state,
-              review: pull.review,
+              review: reviewWords[pull.review],
               checks: pull.checks,
               from_fork: pull.fromFork,
-              up_to_date: pull.updating,
+              ...(pull.updating ? {} : { no_longer_updated: true as const }),
               updated_at: pull.updatedAt,
               merged_at: pull.mergedAt,
               commit_count: pull.commitCount,

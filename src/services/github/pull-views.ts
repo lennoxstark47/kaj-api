@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { config } from '../../config.js';
 import type { Tx } from '../../db/client.js';
 import {
@@ -29,6 +29,17 @@ const usedBy = (projectId: string) =>
     eq(projectRepositories.projectId, projectId),
   );
 
+/** Whether the project uses a repository that Kaj can read now. */
+async function readsAny(tx: Tx, projectId: string) {
+  const found = await tx
+    .select({ id: projectRepositories.id })
+    .from(projectRepositories)
+    .innerJoin(githubRepositories, eq(githubRepositories.id, projectRepositories.repositoryId))
+    .where(and(eq(projectRepositories.projectId, projectId), isNull(githubRepositories.removedAt)))
+    .limit(1);
+  return found.length > 0;
+}
+
 export async function pullsOnIssue(tx: Tx, ctx: Ctx, project: Project, issueId: string) {
   if (!can(ctx, 'development.view', project)) return undefined;
   const rows = await tx
@@ -53,6 +64,9 @@ export async function pullsOnIssue(tx: Tx, ctx: Ctx, project: Project, issueId: 
       desc(pullRequests.id),
     )
     .limit(mostShown);
+  const on = githubSettings() !== null;
+  // So that a project without GitHub doesn't get an empty panel on every issue.
+  if (rows.length === 0 && !(on && (await readsAny(tx, project.id)))) return undefined;
   const commits = await tx
     .select()
     .from(pullRequestCommits)
@@ -63,7 +77,6 @@ export async function pullsOnIssue(tx: Tx, ctx: Ctx, project: Project, issueId: 
       ),
     )
     .orderBy(desc(pullRequestCommits.position));
-  const on = githubSettings() !== null;
   return rows.map(({ pull, repository, gone, paused }) => {
     const own = commits.filter((commit) => commit.pullRequestId === pull.id);
     return {

@@ -291,8 +291,18 @@ describe('a repository that goes', () => {
 
   it('from the project hides its pull requests, until it is chosen again', async () => {
     await use([]);
-    expect(await pullsOf(key)).toEqual([]);
+    expect(await pullsOf(key)).toBeUndefined();
     await use([repositoryId]);
+    expect(await pullsOf(key)).toHaveLength(1);
+  });
+
+  it('leaves an issue without any as if there were no GitHub', async () => {
+    const other = await newIssue();
+    expect(await pullsOf(other)).toEqual([]);
+    const { body } = await world.admin.get(`${world.base}/github`).expect(200);
+    const [account] = (body as { accounts: { id: string }[] }).accounts;
+    await world.admin.delete(`${world.base}/github/${account!.id}`).expect(204);
+    expect(await pullsOf(other)).toBeUndefined();
     expect(await pullsOf(key)).toHaveLength(1);
   });
 
@@ -404,7 +414,6 @@ describe('who may see pull requests', () => {
       {
         repository: repository.full_name,
         state: 'merged',
-        up_to_date: true,
         latest_commits: [{ message: `${secret} commit`, by: 'Priya Sen' }],
       },
     ]);
@@ -427,6 +436,38 @@ describe('who may see pull requests', () => {
       by: 'Developer',
       new: `${repository.full_name} #2 ${secret} by hand`,
     });
+  });
+
+  it('tells Claude in plain words how a review stands, and when Kaj stopped updating', async () => {
+    const said = async () => {
+      const claude = await claudeOf(world.developer, world);
+      const { pull_requests } = await claude.ok('get_issue', { key });
+      return Object.fromEntries(
+        (pull_requests as { title: string; review: string; no_longer_updated?: true }[]).map(
+          (pull) => [pull.title, [pull.review, pull.no_longer_updated]],
+        ),
+      );
+    };
+    key = await newIssue();
+    const reviewed = { login: 'nadia-r', state: 'CHANGES_REQUESTED' };
+    for (const fields of [
+      { title: 'None' },
+      { title: 'Asked', reviewers: ['nadia-r'] },
+      { title: 'Approved', reviews: [{ ...reviewed, state: 'APPROVED' }] },
+      { title: 'Changes', reviews: [reviewed] },
+    ]) {
+      await linkPull(key, github.open(repository, fields)).expect(201);
+    }
+    expect(await said()).toEqual({
+      None: ['none', undefined],
+      Asked: ['still_needed', undefined],
+      Approved: ['approved', undefined],
+      Changes: ['changes_requested', undefined],
+    });
+    const { body } = await world.admin.get(`${world.base}/github`).expect(200);
+    const [account] = (body as { accounts: { id: string }[] }).accounts;
+    await world.admin.delete(`${world.base}/github/${account!.id}`).expect(204);
+    expect((await said()).Asked).toEqual(['still_needed', true]);
   });
 
   it('gives Claude the latest 10 commits of many', async () => {

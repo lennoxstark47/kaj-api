@@ -225,7 +225,7 @@ describe('a pull request that names an issue', () => {
     await announce(github.open(repository, { title: `${theirs} ${ours}` }));
     expect(await pullsOf(ours)).toHaveLength(1);
     const seen = await world.admin.get(`${world.base}/issues/${theirs}`).expect(200);
-    expect((seen.body as z.infer<typeof issue>).pullRequests).toEqual([]);
+    expect((seen.body as z.infer<typeof issue>).pullRequests).toBeUndefined();
   });
 });
 
