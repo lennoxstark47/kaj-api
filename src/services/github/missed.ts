@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { WaitUntil } from '../jobs.js';
-import { appToken, askGithub } from './api.js';
+import { appToken, askGithub, readAnswer } from './api.js';
 import { githubSettings } from './settings.js';
 
 /*
@@ -18,12 +18,23 @@ const pauseMs = 400;
 
 const deliveries = z.array(
   z.object({
-    id: z.number().int(),
+    id: z.string().regex(/^\d+$/),
     guid: z.string(),
     delivered_at: z.coerce.date(),
     status_code: z.number(),
   }),
 );
+
+type Reviver = (key: string, value: unknown, context: { source?: string }) => unknown;
+const parseJson = JSON.parse as (text: string, reviver: Reviver) => unknown;
+
+/** The numbers have 64 bits, which JavaScript would round, so they are read as text. */
+const readDeliveries = (text: string) =>
+  readAnswer(
+    deliveries,
+    parseJson(text, (key, value, { source }) => (key === 'id' && source ? source : value)),
+    'list deliveries',
+  );
 
 let lookedAt: Date | undefined;
 /** For tests. */
@@ -32,7 +43,7 @@ export const forgetLastLook = () => (lookedAt = undefined);
 /** Messages that never arrived since the last look, one number for each. */
 async function missedSince(since: Date) {
   const arrived = new Set<string>();
-  const failed = new Map<string, number>();
+  const failed = new Map<string, string>();
   let cursor: string | undefined;
   for (let page = 0; page < mostPages; page += 1) {
     const response = await askGithub({
@@ -40,7 +51,7 @@ async function missedSince(since: Date) {
       path: `/app/hook/deliveries?per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       token: appToken(githubSettings()!),
     });
-    const found = deliveries.parse(await response.json());
+    const found = readDeliveries(await response.text());
     for (const { id, guid, delivered_at, status_code } of found) {
       if (status_code >= 200 && status_code < 300) arrived.add(guid);
       // Newest first, so the first one seen is the latest try.

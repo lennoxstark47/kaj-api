@@ -4,7 +4,13 @@ import request from 'supertest';
 import { app } from './world.js';
 
 export type Asked = { method: string; path: string; headers: IncomingMessage['headers'] };
-type Answer = { status?: number; body?: unknown; headers?: Record<string, string> };
+type Answer = {
+  status?: number;
+  body?: unknown;
+  /** Sent as it is, in place of body. */
+  text?: string;
+  headers?: Record<string, string>;
+};
 
 /** A stand-in for GitHub's API, at the address in the settings. The test decides every answer. */
 export async function standInForGithub(answer: (asked: Asked) => Answer) {
@@ -12,14 +18,14 @@ export async function standInForGithub(answer: (asked: Asked) => Answer) {
   const server: Server = createServer((req, res) => {
     const one = { method: req.method!, path: req.url!, headers: req.headers };
     asked.push(one);
-    const { status = 200, body = {}, headers = {} } = answer(one);
+    const { status = 200, body = {}, text, headers = {} } = answer(one);
     res.writeHead(status, {
       'content-type': 'application/json',
       // Or a later stand-in would be sent to a connection that is gone.
       connection: 'close',
       ...headers,
     });
-    res.end(JSON.stringify(body));
+    res.end(text ?? JSON.stringify(body));
   });
   const { port } = new URL(process.env.GITHUB_API_URL!);
   await new Promise<void>((resolve) => server.listen(Number(port), '127.0.0.1', resolve));

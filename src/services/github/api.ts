@@ -1,15 +1,29 @@
 import { sign } from 'node:crypto';
+import type { z } from 'zod';
 import { WaitUntil } from '../jobs.js';
 import { githubSettings, type GithubSettings } from './settings.js';
 
-/** GitHub said no. It names the kind of request, never an address, a repository or an answer. */
+/** GitHub said no, or something unexpected. It names the kind of request, never an address, a repository or a value. */
 export class GithubError extends Error {
   constructor(
     readonly status: number,
     readonly what: string,
+    unexpectedField?: string,
   ) {
-    super(`GitHub answered ${status} to ${what}`);
+    super(
+      `GitHub answered ${status} to ${what}` +
+        (unexpectedField === undefined
+          ? ''
+          : `, with something unexpected in "${unexpectedField}"`),
+    );
   }
+}
+
+/** Takes what Kaj needs from an answer. If it isn't as documented, the error names the first such field. */
+export function readAnswer<T>(schema: z.ZodType<T>, answer: unknown, what: string): T {
+  const read = schema.safeParse(answer);
+  if (read.success) return read.data;
+  throw new GithubError(200, what, read.error.issues[0]?.path.join('.') ?? '');
 }
 
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');

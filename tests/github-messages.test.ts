@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import request from 'supertest';
 import { afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vitest';
-import { log } from '../src/http/log.js';
+import { log, safeError } from '../src/http/log.js';
 import { appToken } from '../src/services/github/api.js';
 import { askForMissedMessages, forgetLastLook } from '../src/services/github/missed.js';
 import { forgetOldMessages } from '../src/services/github/receive.js';
@@ -344,6 +344,40 @@ describe('messages that GitHub could not deliver', () => {
     ]);
     expect(await askForMissedMessages(0)).toBe(2);
     expect(posts()).toEqual([again(5), again(8)]);
+  });
+
+  it('are asked for by their exact number, also when JavaScript would round it', async () => {
+    const guid = randomUUID();
+    const at = new Date().toISOString();
+    github = await standInForGithub(({ method }) =>
+      method === 'POST'
+        ? { status: 202 }
+        : {
+            text: `[{"id":1234567890123456789,"guid":"${guid}","delivered_at":"${at}","status_code":403}]`,
+          },
+    );
+    expect(await askForMissedMessages(0)).toBe(1);
+    expect(posts()).toEqual(['/app/hook/deliveries/1234567890123456789/attempts']);
+  });
+
+  it('leave a line in the log that says what GitHub answered', async () => {
+    await withPages([[]]);
+    await github!.stop();
+    github = await standInForGithub(() => ({ status: 401, body: { message: 'SECRET' } }));
+    const error: unknown = await askForMissedMessages(0).catch((problem: unknown) => problem);
+    const line = JSON.stringify(safeError(error));
+    expect(line).toContain('GitHub answered 401 to list deliveries');
+    expect(line).not.toContain('SECRET');
+    expect(JSON.stringify(safeError(new Error('SECRET')))).not.toContain('SECRET');
+  });
+
+  it('leave the name of a field that is not as documented in the log, without its value', async () => {
+    const odd = { id: 1, guid: 'a', delivered_at: new Date().toISOString(), status_code: 'SECRET' };
+    github = await standInForGithub(() => ({ body: [odd] }));
+    const error: unknown = await askForMissedMessages(0).catch((problem: unknown) => problem);
+    const line = JSON.stringify(safeError(error));
+    expect(line).toContain('unexpected in \\"0.status_code\\"');
+    expect(line).not.toContain('SECRET');
   });
 
   it('are asked for with a token of the app itself', async () => {
