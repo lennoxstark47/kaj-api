@@ -126,6 +126,19 @@ export async function newSprint(world: World, start = false) {
   return path;
 }
 
+/** A rule the project manager made, turned off. */
+export async function newRule(world: World, fields: object = {}) {
+  const { body } = await world.manager
+    .post(`${world.base}/projects/MED/rules`, {
+      name: 'Comments raise priority',
+      trigger: { kind: 'comment' },
+      actions: [{ kind: 'priority', priority: 'high' }],
+      ...fields,
+    })
+    .expect(201);
+  return body as { id: string; version: number };
+}
+
 export const publicRoutes = [
   'GET /api/v1/health',
   'POST /api/v1/auth/login',
@@ -322,6 +335,46 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       };
     },
     expect: projectManagers(200),
+  },
+  'GET /projects/:key/rules': {
+    request: (w) => ({ path: `${w.base}/projects/MED/rules` }),
+    expect: issueWriters(200),
+  },
+  'POST /projects/:key/rules': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/rules`,
+      body: {
+        name: 'New issues go in the sprint',
+        trigger: { kind: 'created' },
+        actions: [{ kind: 'sprint', to: 'active' }],
+      },
+    }),
+    expect: projectManagers(201),
+  },
+  'PUT /projects/:key/rules/order': {
+    request: async (w) => {
+      await newRule(w);
+      await newRule(w);
+      const { body } = await w.manager.get(`${w.base}/projects/MED/rules`).expect(200);
+      const ids = (body as { rules: { id: string }[] }).rules.map((rule) => rule.id);
+      return { path: `${w.base}/projects/MED/rules/order`, body: { rules: ids.reverse() } };
+    },
+    expect: projectManagers(200),
+  },
+  'PATCH /rules/:id': {
+    request: async (w) => {
+      const { id, version } = await newRule(w);
+      return { path: `${w.base}/rules/${id}`, body: { version, enabled: true } };
+    },
+    expect: projectManagers(200),
+  },
+  'DELETE /rules/:id': {
+    request: async (w) => ({ path: `${w.base}/rules/${(await newRule(w)).id}` }),
+    expect: projectManagers(204),
+  },
+  'GET /rules/:id/runs': {
+    request: async (w) => ({ path: `${w.base}/rules/${(await newRule(w)).id}/runs` }),
+    expect: issueWriters(200),
   },
   'GET /projects/:key/members': {
     request: (w) => ({ path: `${w.base}/projects/MED/members` }),

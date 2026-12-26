@@ -113,6 +113,13 @@
       "when": 1798290042393,
       "tag": "0015_workflow_canvas",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798307769478,
+      "tag": "0016_automation",
+      "breakpoints": true
     }
   ]
 }

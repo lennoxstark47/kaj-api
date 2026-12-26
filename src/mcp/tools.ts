@@ -99,12 +99,19 @@ const showChanged = (ctx: Ctx, result: { issues: search.IssueRowView[] }) => ({
   notice: userText,
 });
 
-const who = (entry: { by: { name: string }; throughClaude: boolean; throughGithub?: boolean }) =>
-  entry.throughClaude
-    ? `Claude for ${entry.by.name}`
-    : entry.throughGithub
-      ? `GitHub, connected by ${entry.by.name}`
-      : entry.by.name;
+const who = (entry: {
+  by: { name: string };
+  throughClaude: boolean;
+  throughGithub?: boolean;
+  rule: { name: string | null } | null;
+}) =>
+  entry.rule
+    ? `${entry.rule.name === null ? 'A rule' : `Rule '${entry.rule.name}'`}, for ${entry.by.name}`
+    : entry.throughClaude
+      ? `Claude for ${entry.by.name}`
+      : entry.throughGithub
+        ? `GitHub, connected by ${entry.by.name}`
+        : entry.by.name;
 
 /** Values in history, without internal ids: a status or person as its name, an issue as its key. */
 const historyValue = z
@@ -935,10 +942,10 @@ const listActivity = tool({
     issue: issueKey.optional(),
     actor: name.optional().describe('Whose changes: a name, an email address or "me"'),
     via: z
-      .enum(['claude', 'web', 'github'])
+      .enum(['claude', 'web', 'github', 'rule'])
       .optional()
       .describe(
-        'claude: made by Claude for someone. web: made by a person in the web app. github: happened on GitHub, such as a merged pull request',
+        'claude: made by Claude for someone. web: made by a person in the web app. github: happened on GitHub, such as a merged pull request. rule: done by an automation rule of the project',
       ),
     since: name
       .optional()
@@ -953,7 +960,7 @@ const listActivity = tool({
         by: z
           .string()
           .describe(
-            '"Claude for Priya Sen" when made through Claude, "GitHub, connected by Priya Sen" when it happened on GitHub',
+            '"Claude for Priya Sen" when made through Claude, "GitHub, connected by Priya Sen" when it happened on GitHub, "Rule \'Merged means done\', for Priya Sen" when an automation rule did it by itself and not the person',
           ),
         action: z.string().describe('Such as issue.created, issue.updated or comment.added'),
         project: z.string(),
@@ -1062,7 +1069,7 @@ const updateIssues = tool({
   kind: 'overwrite',
   permission: 'issue.write',
   description:
-    "Changes the status, assignee, priority or other fields of 1 to 50 issues. Every issue gets the same change, and all are changed or none are. Send only the fields to change. When changing a title or description, send one issue with the version from get_issue as expected_version, so that nobody else's edit is lost.",
+    "Changes the status, assignee, priority or other fields of 1 to 50 issues. Every issue gets the same change, and all are changed or none are. Send only the fields to change. When changing a title or description, send one issue with the version from get_issue as expected_version, so that nobody else's edit is lost. The project's automation rules may change an issue further a few seconds later.",
   input: z.object({
     keys: z.array(issueKey).min(1).max(50),
     changes: issueChanges,

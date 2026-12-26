@@ -11,6 +11,7 @@ import {
   workflowTransitions,
 } from '../db/schema.js';
 import { record } from './activity.js';
+import { pauseRulesUsing, rulesThatAreOn, statusesIn } from './automation/pausing.js';
 import type { Ctx } from './context.js';
 import { brokenUniqueRule, conflict, invalid } from './errors.js';
 import { requirePermission } from './permissions.js';
@@ -64,10 +65,19 @@ export async function readColumns(tx: Tx, projectId: string) {
     .orderBy(asc(boardColumns.position), asc(boardColumns.id));
 }
 
+/** The same, with the rules that would pause if the status was removed. */
+export async function readStatusesAndRules(tx: Tx, projectId: string) {
+  const rules = await rulesThatAreOn(tx, [projectId]);
+  return (await readStatuses(tx, projectId)).map((status) => ({
+    ...status,
+    rules: rules.filter((rule) => statusesIn(rule).includes(status.id)).map((rule) => rule.name),
+  }));
+}
+
 async function describe(tx: Tx, project: FoundProject) {
   return {
     settingsVersion: project.settingsVersion,
-    statuses: await readStatuses(tx, project.id),
+    statuses: await readStatusesAndRules(tx, project.id),
     columns: await readColumns(tx, project.id),
   };
 }
@@ -331,6 +341,7 @@ export async function applyBoard(tx: Tx, ctx: Ctx, project: FoundProject, body: 
           ),
         ),
       );
+    await pauseRulesUsing(tx, ctx, project.id, gone);
     await tx.delete(statuses).where(inArray(statuses.id, gone));
   }
   for (const changed of categoryChanged) {

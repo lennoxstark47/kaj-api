@@ -5,6 +5,7 @@ import type { issueActivityQuery, IssueType } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
 import {
   activity,
+  automationRules,
   boardColumns,
   comments,
   issueLabels,
@@ -14,6 +15,7 @@ import {
   statuses,
   users,
 } from '../db/schema.js';
+import { showRule } from './automation/shown.js';
 import type { Ctx } from './context.js';
 import { notFound } from './errors.js';
 import { pullsOnCards, pullsOnIssue } from './github/pull-views.js';
@@ -50,6 +52,7 @@ export async function findIssue(
 }
 
 const status = { id: statuses.id, name: statuses.name, category: statuses.category };
+const rule = { id: automationRules.id, name: automationRules.name };
 const assignees = alias(users, 'assignees');
 export const parents = alias(issues, 'parents');
 /** A subtask is in its parent's sprint. For queries that join parents. */
@@ -120,9 +123,11 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
       at: activity.createdAt,
       by: { id: users.id, name: users.name },
       accessTokenId: activity.accessTokenId,
+      rule,
     })
     .from(activity)
     .innerJoin(users, eq(users.id, activity.actorId))
+    .leftJoin(automationRules, eq(automationRules.id, activity.automationRuleId))
     // Not everyone may know about time or pull requests, and neither changes the issue itself.
     .where(
       and(
@@ -184,6 +189,7 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
       at: last!.at.toISOString(),
       by: last!.by,
       throughClaude: last!.accessTokenId !== null,
+      rule: showRule(ctx, project, last!.rule),
     },
     permissions: permissionsInProject(ctx, project),
   };
@@ -324,6 +330,7 @@ export function showComment(
   ctx: Ctx,
   comment: typeof comments.$inferSelect,
   by: { id: string; name: string },
+  rule: ReturnType<typeof showRule> = null,
 ) {
   return {
     kind: 'comment' as const,
@@ -331,6 +338,7 @@ export function showComment(
     at: comment.createdAt.toISOString(),
     by,
     throughClaude: comment.accessTokenId !== null,
+    rule,
     body: comment.body,
     editedAt: comment.editedAt?.toISOString() ?? null,
     own: comment.authorId === ctx.userId,
@@ -349,9 +357,10 @@ export async function getIssueActivity(
       show === 'history'
         ? []
         : await tx
-            .select({ comment: comments, by: person })
+            .select({ comment: comments, by: person, rule })
             .from(comments)
             .innerJoin(users, eq(users.id, comments.authorId))
+            .leftJoin(automationRules, eq(automationRules.id, comments.automationRuleId))
             .where(and(eq(comments.issueId, issue.id), isNull(comments.deletedAt)))
             .orderBy(desc(comments.createdAt), desc(comments.id))
             .limit(limit + 1);
@@ -359,9 +368,10 @@ export async function getIssueActivity(
       show === 'comments'
         ? []
         : await tx
-            .select({ change: activity, by: person })
+            .select({ change: activity, by: person, rule })
             .from(activity)
             .innerJoin(users, eq(users.id, activity.actorId))
+            .leftJoin(automationRules, eq(automationRules.id, activity.automationRuleId))
             .where(
               and(
                 eq(activity.issueId, issue.id),
@@ -373,13 +383,16 @@ export async function getIssueActivity(
             .orderBy(desc(activity.createdAt), desc(activity.id))
             .limit(limit + 1);
     const entries = [
-      ...written.map(({ comment, by }) => showComment(ctx, comment, by)),
-      ...changes.map(({ change, by }) => ({
+      ...written.map(({ comment, by, rule }) =>
+        showComment(ctx, comment, by, showRule(ctx, project, rule)),
+      ),
+      ...changes.map(({ change, by, rule }) => ({
         kind: 'change' as const,
         id: change.id,
         at: change.createdAt.toISOString(),
         by,
         throughClaude: change.accessTokenId !== null,
+        rule: showRule(ctx, project, rule),
         throughGithub: change.githubInstallationId !== null,
         action: change.action,
         field: change.field,

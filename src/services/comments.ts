@@ -1,7 +1,8 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { comments, issues, projects, users } from '../db/schema.js';
+import { automationRules, comments, issues, projects, users } from '../db/schema.js';
 import { record } from './activity.js';
+import { showRule } from './automation/shown.js';
 import type { Ctx } from './context.js';
 import { AppError, conflict, notFound } from './errors.js';
 import { findIssue, showComment } from './issue-views.js';
@@ -37,6 +38,7 @@ export async function commentIn(tx: Tx, ctx: Ctx, key: string, body: string) {
       issueId: issue.id,
       authorId: ctx.userId,
       accessTokenId: ctx.accessTokenId,
+      automationRuleId: ctx.automation?.ruleId ?? null,
       body,
     })
     .returning();
@@ -51,8 +53,14 @@ export async function commentIn(tx: Tx, ctx: Ctx, key: string, body: string) {
 
 async function findOwnComment(tx: Tx, ctx: Ctx, id: string) {
   const [found] = await tx
-    .select({ comment: comments, projectKey: projects.key, projectId: projects.id })
+    .select({
+      comment: comments,
+      projectKey: projects.key,
+      projectId: projects.id,
+      rule: { id: automationRules.id, name: automationRules.name },
+    })
     .from(comments)
+    .leftJoin(automationRules, eq(automationRules.id, comments.automationRuleId))
     .innerJoin(issues, eq(issues.id, comments.issueId))
     .innerJoin(projects, eq(projects.id, issues.projectId))
     .where(and(eq(comments.id, id), isNull(comments.deletedAt)))
@@ -63,13 +71,13 @@ async function findOwnComment(tx: Tx, ctx: Ctx, id: string) {
   if (found.comment.authorId !== ctx.userId) {
     throw new AppError(403, 'forbidden', 'You can only change your own comments.');
   }
-  return found;
+  return { ...found, rule: showRule(ctx, project, found.rule) };
 }
 
 export async function editComment(ctx: Ctx, id: string, body: string) {
   return withWorkspace(ctx, async (tx) => {
-    const { comment, projectId } = await findOwnComment(tx, ctx, id);
-    if (body === comment.body) return showComment(ctx, comment, await me(tx, ctx));
+    const { comment, projectId, rule } = await findOwnComment(tx, ctx, id);
+    if (body === comment.body) return showComment(ctx, comment, await me(tx, ctx), rule);
     const [edited] = await tx
       .update(comments)
       .set({ body, editedAt: new Date() })
@@ -81,7 +89,7 @@ export async function editComment(ctx: Ctx, id: string, body: string) {
       action: 'comment.edited',
       newValue: { commentId: id },
     });
-    return showComment(ctx, edited!, await me(tx, ctx));
+    return showComment(ctx, edited!, await me(tx, ctx), rule);
   });
 }
 

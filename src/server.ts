@@ -4,6 +4,7 @@ import { connect, disconnect } from './db/client.js';
 import { assertPoliciesApply } from './db/safety.js';
 import { createApp } from './http/app.js';
 import { log, safeError } from './http/log.js';
+import { forgetOldRuns } from './services/automation/log.js';
 import { everyHour } from './services/hourly.js';
 import { forgetOldMessages } from './services/github/receive.js';
 import { askForMissedMessages } from './services/github/missed.js';
@@ -24,6 +25,7 @@ export async function startServer() {
   const failed = (what: string) => (error: unknown) => log.error(safeError(error), what);
   const stopHourly = [
     everyHour(fillAllDays, failed('could not save the daily sprint figures')),
+    everyHour(forgetOldRuns, failed('could not forget what rules did 90 days ago')),
     everyHour(removeFinishedJobs, failed('could not remove finished jobs')),
   ];
   if (githubSettings()) {

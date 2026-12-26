@@ -16,6 +16,7 @@ import {
   type FakePull,
   type Repository,
 } from './helpers/github.js';
+import { newRule } from './route-cases.js';
 import { asOwner, createWorld, type Person, type World } from './helpers/world.js';
 
 /* Links made by hand, who may see pull requests, and what happens when a repository goes. */
@@ -323,6 +324,7 @@ describe('a repository that goes', () => {
 describe('who may see pull requests', () => {
   const secret = 'Quetzal';
   let key: string;
+  let ruleId: string;
   beforeEach(async () => {
     key = await newIssue();
     const pull = github.open(repository, {
@@ -335,6 +337,7 @@ describe('who may see pull requests', () => {
     await announce(pull);
     const by = github.open(repository, { title: `${secret} by hand` });
     await linkPull(key, by).expect(201);
+    ruleId = (await newRule(world)).id;
   });
 
   /** The answers of every route that reads, in this project and issue. */
@@ -346,7 +349,8 @@ describe('who may see pull requests', () => {
         .replace('/api/v1/w/:workspace', world.base)
         .replace('/projects/:key', '/projects/MED')
         .replace('/issues/:key', `/issues/${key}`)
-        .replace(':sprint', 'current');
+        .replace(':sprint', 'current')
+        .replace('/rules/:id', `/rules/${ruleId}`);
       expect(path).not.toContain(':');
       const days = { from: '2026-12-01', to: '2026-12-31' };
       const query = /time\.csv/.test(path) ? `?${new URLSearchParams(days).toString()}` : '';

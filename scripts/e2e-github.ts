@@ -104,7 +104,8 @@ export async function startGithubForBrowsers() {
       const { repository: name, checks, ...fields } = asked;
       const { installation, repository } = find(name);
       const known = pulls.get(`${name}#${fields.number}`);
-      const pull = known ?? github.open(repository, { updated: new Date(), ...fields });
+      const now = new Date();
+      const pull = known ?? github.open(repository, { opened: now, updated: now, ...fields });
       if (known) github.change(known, { ...fields, updated: new Date() });
       pulls.set(`${name}#${pull.number}`, pull);
       setChecks(pull, checks);

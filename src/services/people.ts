@@ -18,6 +18,7 @@ import {
   workspaces,
 } from '../db/schema.js';
 import { record } from './activity.js';
+import { pauseRulesOf } from './automation/pausing.js';
 import { startSession, verifyPassword } from './auth.js';
 import type { Ctx } from './context.js';
 import { AppError, brokenUniqueRule, conflict, invalid, notFound } from './errors.js';
@@ -130,6 +131,7 @@ export async function updateMember(
       .update(memberships)
       .set({ role, deactivatedAt: active ? null : (before.deactivatedAt ?? new Date()) })
       .where(eq(memberships.id, before.id));
+    await pauseRulesOf(tx, ctx, userId);
     if (role !== before.role) {
       await record(tx, ctx, {
         action: 'person.role_changed',

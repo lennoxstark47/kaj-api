@@ -10,6 +10,7 @@ import {
   applyBoard,
   readColumns,
   readStatuses,
+  readStatusesAndRules,
   sayNameTaken,
   type BoardChange,
 } from './board-settings.js';
@@ -295,7 +296,7 @@ export function requireStart(project: FoundProject, status: StatusHere, all: Sta
 type SaveBody = z.infer<typeof saveWorkflowBody>;
 
 async function describeWorkflow(tx: Tx, project: FoundProject) {
-  const all = await readStatuses(tx, project.id);
+  const all = await readStatusesAndRules(tx, project.id);
   // In board order, "any status" last, so the list reads the way the board does. Rows written in
   // one statement share a time, so ordering by when they were made would be no order at all.
   const from = alias(statuses, 'from_status');

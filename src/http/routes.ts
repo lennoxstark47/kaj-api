@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
 import * as auth from '../services/auth.js';
+import * as rules from '../services/automation/rules.js';
+import * as ruleLog from '../services/automation/log.js';
 import * as boardSettings from '../services/board-settings.js';
 import * as changes from '../services/changes.js';
 import * as comments from '../services/comments.js';
@@ -386,6 +388,74 @@ export const routes: Route[] = [
       response: c.workflowSettings,
     },
     ({ params, body }, ctx) => workflow.saveWorkflow(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/rules',
+    'automation.view',
+    {
+      summary:
+        'The automation rules of a project in the order they run, and what they can refer to',
+      params: keyParam,
+      response: c.ruleList,
+    },
+    ({ params }, ctx) => rules.listRules(ctx, params.key),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/rules',
+    'automation.manage',
+    {
+      summary: 'Create a rule. It acts for you, and can only do what you can',
+      params: keyParam,
+      body: c.createRuleBody,
+      response: c.rule,
+      status: 201,
+    },
+    ({ params, body }, ctx) => rules.createRule(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/rules/order',
+    'automation.manage',
+    {
+      summary: 'Change the order in which rules run. Send every rule',
+      params: keyParam,
+      body: c.ruleOrderBody,
+      response: c.ruleList,
+    },
+    ({ params, body }, ctx) => rules.orderRules(ctx, params.key, body.rules),
+  ),
+  workspaceRoute(
+    'patch',
+    '/rules/:id',
+    'automation.manage',
+    {
+      summary: 'Change a rule, or turn it on or off. It then acts for you',
+      params: idParam,
+      body: c.updateRuleBody,
+      response: c.rule,
+    },
+    ({ params, body }, ctx) => rules.updateRule(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/rules/:id',
+    'automation.manage',
+    { summary: 'Remove a rule. History keeps its name', params: idParam },
+    ({ params }, ctx) => rules.removeRule(ctx, params.id),
+  ),
+  workspaceRoute(
+    'get',
+    '/rules/:id/runs',
+    'automation.view',
+    {
+      summary: 'What a rule did in the last 90 days, newest first',
+      params: idParam,
+      query: c.ruleRunsQuery,
+      response: c.ruleRuns,
+    },
+    ({ params, query }, ctx) => ruleLog.listRuns(ctx, params.id, query),
   ),
   workspaceRoute(
     'get',
