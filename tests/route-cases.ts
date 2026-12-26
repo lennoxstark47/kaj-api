@@ -302,15 +302,22 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     expect: projectManagers(200),
   },
   'PUT /projects/:key/workflow': {
-    // Sends the workflow back as it is, so the only thing under test is who may save it.
+    // Adds a status with a move to it, so a refusal also proves that no status was written.
     request: async (w) => {
       const { body } = await w.manager.get(`${w.base}/projects/MED/workflow`).expect(200);
+      const added = randomUUID();
       return {
         path: `${w.base}/projects/MED/workflow`,
         body: {
           settingsVersion: body.settingsVersion as number,
           workflow: 'open',
-          moves: [],
+          moves: [{ name: 'Set aside', fromStatusId: null, toStatusId: added }],
+          statuses: [
+            ...(body.statuses as { id: string; name: string; category: string }[]).map(
+              ({ id, name, category }, place) => ({ id, name, category, x: place * 240, y: 0 }),
+            ),
+            { id: added, isNew: true, name: `Parked ${added}`.slice(0, 40), category: 'todo' },
+          ],
         },
       };
     },

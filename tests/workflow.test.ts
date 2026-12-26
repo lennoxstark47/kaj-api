@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { contents } from './helpers/check-routes.js';
 import { claudeOf } from './helpers/claude.js';
 import { asOwner, createWorld, type Person, type World } from './helpers/world.js';
 
@@ -21,6 +23,7 @@ beforeEach(async () => {
 });
 
 type Move = {
+  name?: string;
   from?: string | null;
   to: string;
   who?: 'anyone' | 'assignee' | 'managers';
@@ -35,8 +38,9 @@ const restrict = async (...moves: Move[]) => {
   for (const move of moves) {
     await asOwner(
       `insert into workflow_transitions
-         (workspace_id, project_id, from_status_id, to_status_id, who, required_fields, subtasks_done)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
+         (workspace_id, project_id, from_status_id, to_status_id, who, required_fields, subtasks_done,
+          name)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         world.workspaceId,
         world.projectId,
@@ -45,6 +49,7 @@ const restrict = async (...moves: Move[]) => {
         move.who ?? 'anyone',
         move.fields ?? [],
         move.subtasks ?? false,
+        move.name ?? null,
       ],
     );
   }
@@ -523,6 +528,655 @@ describe('reading and saving the workflow', () => {
   });
 });
 
+describe('saving the drawing', () => {
+  type Status = {
+    id: string;
+    name: string;
+    category: 'todo' | 'active' | 'done';
+    x: number | null;
+    y: number | null;
+    issues: number;
+  };
+  type SavedMove = {
+    name: string | null;
+    fromStatusId: string | null;
+    toStatusId: string;
+    who: string;
+    requiredFields: string[];
+    subtasksDone: boolean;
+  };
+  type Settings = {
+    settingsVersion: number;
+    workflow: 'open' | 'restricted';
+    statuses: Status[];
+    moves: SavedMove[];
+  };
+  type Sent = {
+    id: string;
+    isNew?: boolean;
+    name: string;
+    category: string;
+    x?: number | null;
+    y?: number | null;
+  };
+  type Kept = { moves: unknown[]; statuses: unknown[] };
+  type Row = { action: string; oldValue: Kept; newValue: Kept };
+
+  const workflowAt = () => `${world.base}/projects/MED/workflow`;
+  const boardAt = () => `${world.base}/projects/MED/board-settings`;
+  const read = async () => (await world.manager.get(workflowAt()).expect(200)).body as Settings;
+
+  /** The workflow as it is, ready to change and send back. */
+  const asSent = (settings: Settings) => ({
+    settingsVersion: settings.settingsVersion,
+    workflow: settings.workflow,
+    moves: settings.moves as Partial<SavedMove>[],
+    statuses: settings.statuses.map(({ issues: _, ...status }): Sent => status),
+    removed: [] as { id: string; moveTo: string }[],
+  });
+  const send = (body: object) => world.manager.put(workflowAt(), body);
+  const saved = async (body: object) => {
+    const response = await send(body);
+    expect(response.status, response.text).toBe(200);
+    return response.body as Settings;
+  };
+  const added = (name: string, category: string, rest: Partial<Sent> = {}): Sent => ({
+    id: randomUUID(),
+    isNew: true,
+    name,
+    category,
+    ...rest,
+  });
+  const named = (settings: Settings, name: string) =>
+    settings.statuses.find((item) => item.name === name)!;
+
+  /** The board as lists of names: each column, then the statuses in it. */
+  const columns = async () => {
+    const { body } = await world.manager.get(boardAt()).expect(200);
+    const all = body as {
+      statuses: { name: string; columnId: string | null }[];
+      columns: { id: string; name: string }[];
+    };
+    return all.columns.map((column) => [
+      column.name,
+      ...all.statuses.filter((item) => item.columnId === column.id).map((item) => item.name),
+    ]);
+  };
+  /** Gives the board these columns, holding the statuses named, and leaves the rest off it. */
+  const shapeBoard = async (wanted: [string, ...string[]][]) => {
+    const { body } = await world.manager.get(boardAt()).expect(200);
+    const all = body.statuses as { id: string; name: string; category: string }[];
+    await world.manager
+      .put(boardAt(), {
+        settingsVersion: body.settingsVersion,
+        statuses: all.map(({ id, name, category }) => ({ id, name, category })),
+        columns: wanted.map(([name, ...holds]) => ({
+          name,
+          statuses: holds.map((held) => all.findIndex((item) => item.name === held)),
+        })),
+      })
+      .expect(200);
+  };
+  const changes = async () =>
+    (await world.manager.get(`${world.base}/projects/MED/activity`).expect(200)).body
+      .changes as Row[];
+
+  /** Sends something that must be refused, and proves that nothing at all was written. */
+  const refused = async (body: object, says: RegExp) => {
+    const before = await contents(world);
+    const response = await send(body);
+    expect(response.status, response.text).toBe(400);
+    expect(response.text).toMatch(says);
+    expect(await contents(world)).toEqual(before);
+  };
+
+  it('has no places at first, and counts the issues in each status, archived ones too', async () => {
+    await made();
+    const archived = await made();
+    await world.developer.post(`${issueAt(archived.key)}/archive`).expect(200);
+    const settings = await read();
+    expect(settings.statuses.map(({ x, y, issues }) => [x, y, issues])).toEqual([
+      [null, null, 2],
+      [null, null, 0],
+      [null, null, 0],
+      [null, null, 0],
+    ]);
+  });
+
+  it('keeps the place of each status and the name of each move', async () => {
+    const sent = asSent(await read());
+    sent.workflow = 'restricted';
+    sent.statuses.forEach((item, place) => Object.assign(item, { x: place * 240, y: -16 }));
+    // One that was never placed stays that way.
+    Object.assign(sent.statuses[3]!, { x: null, y: null });
+    sent.moves = [
+      { name: 'Start work', fromStatusId: status['To do']!, toStatusId: status['In progress']! },
+      { fromStatusId: null, toStatusId: status.Done! },
+    ];
+    const answer = await saved(sent);
+    expect(await read()).toEqual(answer);
+    expect(answer.statuses.map(({ x, y }) => [x, y])).toEqual([
+      [0, -16],
+      [240, -16],
+      [480, -16],
+      [null, null],
+    ]);
+    expect(answer.moves.map((move) => move.name)).toEqual(['Start work', null]);
+    expect(answer.settingsVersion).toBe(sent.settingsVersion + 1);
+  });
+
+  it('leaves the statuses and their places alone when they are not sent', async () => {
+    const sent = asSent(await read());
+    sent.statuses.forEach((item, place) => Object.assign(item, { x: place * 240, y: 8 }));
+    const drawn = await saved(sent);
+    const after = await saved({
+      settingsVersion: drawn.settingsVersion,
+      workflow: 'restricted',
+      moves: [{ fromStatusId: status['To do'], toStatusId: status['In progress'] }],
+    });
+    expect(after.statuses).toEqual(drawn.statuses);
+    // Saving the board doesn't lose them either.
+    await shapeBoard([['All of it', 'To do', 'In progress', 'In review', 'Done']]);
+    expect((await read()).statuses).toEqual(drawn.statuses);
+  });
+
+  it('makes a status and a move to it in one save, with an id of its own', async () => {
+    const sent = asSent(await read());
+    const blocked = added('Blocked', 'active', { x: 80, y: 160 });
+    sent.workflow = 'restricted';
+    sent.statuses.unshift(blocked);
+    sent.moves = [
+      { name: 'Wait', fromStatusId: status['To do']!, toStatusId: blocked.id },
+      { fromStatusId: blocked.id, toStatusId: status.Done! },
+    ];
+    const answer = await saved(sent);
+    const real = named(answer, 'Blocked');
+    expect(real).toMatchObject({ category: 'active', x: 80, y: 160, issues: 0 });
+    expect(real.id).not.toBe(blocked.id);
+    expect(answer.moves.map((move) => [move.fromStatusId, move.toStatusId])).toEqual([
+      [status['To do'], real.id],
+      [real.id, status.Done],
+    ]);
+    expect(answer.settingsVersion).toBe(sent.settingsVersion + 1);
+    // The made-up id is nowhere.
+    const rows = await asOwner('select id from statuses where id = $1', [blocked.id]);
+    expect(rows).toEqual([]);
+    // And the move works.
+    const issue = await made();
+    await changed(issue.key, { statusId: real.id });
+    expect(await statusOf(issue.key)).toBe('Blocked');
+  });
+
+  describe('where a new status goes on the board', () => {
+    const add = async (...statuses: Sent[]) => {
+      const sent = asSent(await read());
+      sent.statuses.push(...statuses);
+      return saved(sent);
+    };
+
+    it('after the last column of its category, in a column of its own', async () => {
+      const answer = await add(
+        added('Shipped', 'done'),
+        added('Blocked', 'active'),
+        added('Testing', 'active'),
+        added('Later', 'todo'),
+      );
+      expect(await columns()).toEqual([
+        ['To do', 'To do'],
+        ['Later', 'Later'],
+        ['In progress', 'In progress'],
+        ['In review', 'In review'],
+        ['Blocked', 'Blocked'],
+        ['Testing', 'Testing'],
+        ['Done', 'Done'],
+        ['Shipped', 'Shipped'],
+      ]);
+      // The order of the statuses follows the columns.
+      expect(answer.statuses.map((item) => item.name)).toEqual([
+        'To do',
+        'Later',
+        'In progress',
+        'In review',
+        'Blocked',
+        'Testing',
+        'Done',
+        'Shipped',
+      ]);
+    });
+
+    it('after an earlier category when none of its own is on the board', async () => {
+      await shapeBoard([
+        ['Waiting', 'To do'],
+        ['Finished', 'Done'],
+      ]);
+      await add(added('Blocked', 'active'));
+      expect(await columns()).toEqual([
+        ['Waiting', 'To do'],
+        ['Blocked', 'Blocked'],
+        ['Finished', 'Done'],
+      ]);
+    });
+
+    it('first when nothing of its category or an earlier one is on the board', async () => {
+      await shapeBoard([['Finished', 'Done']]);
+      const answer = await add(added('Later', 'todo'));
+      expect(await columns()).toEqual([
+        ['Later', 'Later'],
+        ['Finished', 'Done'],
+      ]);
+      // Statuses that aren't on the board come last, and stay off it.
+      expect(answer.statuses.map((item) => item.name)).toEqual([
+        'Later',
+        'Done',
+        'To do',
+        'In progress',
+        'In review',
+      ]);
+    });
+
+    it('in the column that already has its name, whatever the capitals', async () => {
+      await shapeBoard([
+        ['blocked', 'To do'],
+        ['Doing', 'In progress', 'In review'],
+        ['Done', 'Done'],
+      ]);
+      await add(added('Blocked', 'active'));
+      expect(await columns()).toEqual([
+        ['blocked', 'To do', 'Blocked'],
+        ['Doing', 'In progress', 'In review'],
+        ['Done', 'Done'],
+      ]);
+    });
+
+    it('in a column that is there when the board is full', async () => {
+      const spare = Array.from({ length: 17 }, (_, at): [string] => [`Spare ${at}`]);
+      await shapeBoard([
+        ['Waiting', 'To do'],
+        ['Doing', 'In progress', 'In review'],
+        ...spare.slice(0, 16),
+        ['Finished'],
+        ['Last'],
+      ]);
+      await add(added('Blocked', 'active'), added('Shipped', 'done'));
+      const after = await columns();
+      expect(after).toHaveLength(20);
+      expect(after[1]).toEqual(['Doing', 'In progress', 'In review', 'Blocked']);
+      // No done status is on the board, so it joins the last column.
+      expect(after.at(-1)).toEqual(['Last', 'Shipped']);
+    });
+  });
+
+  it('renames, swaps names and changes a category', async () => {
+    const review = await made();
+    await changed(review.key, { statusId: status['In review'] });
+    const sent = asSent(await read());
+    sent.statuses[0]!.name = 'Waiting';
+    sent.statuses[1]!.name = 'In review';
+    sent.statuses[2]!.name = 'In progress';
+    sent.statuses[2]!.category = 'done';
+    const answer = await saved(sent);
+    expect(answer.statuses.map(({ id, name, category }) => [id, name, category])).toEqual([
+      [status['To do'], 'Waiting', 'todo'],
+      [status['In progress'], 'In review', 'active'],
+      [status['In review'], 'In progress', 'done'],
+      [status.Done, 'Done', 'done'],
+    ]);
+    // It counts as finished now, because its status does.
+    const { body } = await world.manager.get(issueAt(review.key)).expect(200);
+    expect(body.status.name).toBe('In progress');
+    expect(body.completedAt).not.toBeNull();
+    // Each column that is only there for one status follows its name.
+    expect(await columns()).toEqual([
+      ['Waiting', 'Waiting'],
+      ['In review', 'In review'],
+      ['In progress', 'In progress'],
+      ['Done', 'Done'],
+    ]);
+  });
+
+  it('leaves a column that was shaped by hand as it is', async () => {
+    await shapeBoard([
+      ['Start', 'To do'],
+      ['In progress', 'In progress', 'In review'],
+      ['Done', 'Done'],
+    ]);
+    const sent = asSent(await read());
+    named(sent as unknown as Settings, 'To do').name = 'Waiting';
+    named(sent as unknown as Settings, 'In progress').name = 'Doing';
+    await saved(sent);
+    expect(await columns()).toEqual([
+      ['Start', 'Waiting'],
+      ['In progress', 'Doing', 'In review'],
+      ['Done', 'Done'],
+    ]);
+  });
+
+  it('keeps a column its name when another column has the new one', async () => {
+    await shapeBoard([
+      ['To do', 'To do'],
+      ['QA', 'In progress'],
+      ['In review', 'In review'],
+      ['Done', 'Done'],
+    ]);
+    const sent = asSent(await read());
+    named(sent as unknown as Settings, 'In review').name = 'QA';
+    await saved(sent);
+    expect(await columns()).toEqual([
+      ['To do', 'To do'],
+      ['QA', 'In progress'],
+      ['In review', 'QA'],
+      ['Done', 'Done'],
+    ]);
+  });
+
+  it('takes the column of a removed status away, but not one shaped by hand', async () => {
+    await shapeBoard([
+      ['To do', 'To do'],
+      ['Doing', 'In progress'],
+      ['In review', 'In review'],
+      ['Done', 'Done'],
+    ]);
+    const sent = asSent(await read());
+    const gone = ['In progress', 'In review'].map((name) => status[name]!);
+    sent.statuses = sent.statuses.filter((item) => !gone.includes(item.id));
+    sent.removed = gone.map((id) => ({ id, moveTo: status['To do']! }));
+    sent.moves = [];
+    await saved(sent);
+    expect(await columns()).toEqual([['To do', 'To do'], ['Doing'], ['Done', 'Done']]);
+  });
+
+  it('refuses a hidden character in a name instead of failing', async () => {
+    const sent = asSent(await read());
+    const move = { fromStatusId: status['To do'], toStatusId: status.Done, name: 'a\0b' };
+    expect((await send({ ...sent, moves: [move] })).status).toBe(400);
+    sent.statuses[0]!.name = 'a\0b';
+    expect((await send(sent)).status).toBe(400);
+  });
+
+  it('lets a new status take the name of one that is removed in the same save', async () => {
+    const issue = await made();
+    await changed(issue.key, { statusId: status['In review'] });
+    const sent = asSent(await read());
+    const again = '00000000-0000-4000-8000-0000000000aa';
+    const gone = sent.statuses.find((item) => item.name === 'In review')!;
+    sent.statuses = [
+      ...sent.statuses.filter((item) => item !== gone),
+      { ...gone, id: again, isNew: true },
+    ];
+    sent.removed = [{ id: gone.id, moveTo: again }];
+    sent.moves = [];
+    const answer = await saved(sent);
+    const fresh = answer.statuses.find((item) => item.name === 'In review')!;
+    expect(fresh.id).not.toBe(gone.id);
+    expect(fresh.id).not.toBe(again);
+    expect(fresh.issues).toBe(1);
+  });
+
+  it('moves the issues of a removed status, and keeps each move in history', async () => {
+    const issue = await made();
+    const archived = await made();
+    for (const { key } of [issue, archived]) {
+      await changed(key, { statusId: status['In review'] });
+    }
+    await world.developer.post(`${issueAt(archived.key)}/archive`).expect(200);
+    const sent = asSent(await read());
+    sent.workflow = 'restricted';
+    sent.statuses = sent.statuses.filter((item) => item.id !== status['In review']);
+    sent.removed = [{ id: status['In review']!, moveTo: status.Done! }];
+    sent.moves = [{ fromStatusId: status['To do']!, toStatusId: status.Done! }];
+    const answer = await saved(sent);
+    expect(answer.statuses.map((item) => [item.name, item.issues])).toEqual([
+      ['To do', 0],
+      ['In progress', 0],
+      ['Done', 2],
+    ]);
+    // The workflow has no move from In review to Done, and wasn't asked.
+    expect(await statusOf(issue.key)).toBe('Done');
+    const { body } = await world.manager
+      .get(`${issueAt(issue.key)}/activity?show=history`)
+      .expect(200);
+    expect(body.entries[0]).toMatchObject({
+      field: 'status',
+      oldValue: { name: 'In review' },
+      newValue: { name: 'Done' },
+      by: { name: 'Manager' },
+    });
+  });
+
+  it('moves the issues of a removed status into one made by the same save', async () => {
+    const issue = await made();
+    await changed(issue.key, { statusId: status['In review'] });
+    // Removing it takes the moves that used it, and the new ones come in with the same save.
+    await saved({
+      ...asSent(await read()),
+      workflow: 'restricted',
+      moves: [{ fromStatusId: status['In progress'], toStatusId: status['In review'] }],
+    });
+    const sent = asSent(await read());
+    const checking = added('Checking', 'active', { x: 8, y: 8 });
+    sent.statuses = [...sent.statuses.filter((item) => item.id !== status['In review']), checking];
+    sent.removed = [{ id: status['In review']!, moveTo: checking.id }];
+    sent.moves = [{ fromStatusId: status['In progress']!, toStatusId: checking.id }];
+    const answer = await saved(sent);
+    expect(named(answer, 'Checking')).toMatchObject({ issues: 1, x: 8, y: 8 });
+    expect(answer.moves.map((move) => move.toStatusId)).toEqual([named(answer, 'Checking').id]);
+    expect(await statusOf(issue.key)).toBe('Checking');
+  });
+
+  describe('what is refused, changing nothing', () => {
+    it('a status that is not here, or belongs to another project or workspace', async () => {
+      const other = await createWorld();
+      await world.manager
+        .post(`${world.base}/projects`, { name: 'Pharmacy', key: 'PHA' })
+        .expect(201);
+      const inProject = await world.manager.get(`${world.base}/projects/PHA/workflow`).expect(200);
+      const elsewhere = await other.manager.get(`${other.base}/projects/MED/workflow`).expect(200);
+      const theirs = [inProject.body.statuses[0].id, elsewhere.body.statuses[0].id];
+      const sent = asSent(await read());
+      for (const id of [randomUUID(), ...theirs]) {
+        await refused(
+          { ...sent, statuses: [...sent.statuses, { id, name: 'Borrowed', category: 'todo' }] },
+          /A status in this project has gone/,
+        );
+        await refused(
+          { ...sent, removed: [{ id, moveTo: status.Done }] },
+          /A status you removed has already gone/,
+        );
+        await refused(
+          { ...sent, moves: [{ fromStatusId: null, toStatusId: id }] },
+          /Choose statuses in Medicine/,
+        );
+      }
+      // The other workspace is untouched as well.
+      const after = await other.manager.get(`${other.base}/projects/MED/workflow`).expect(200);
+      expect(after.body).toEqual(elsewhere.body);
+    });
+
+    it('a new status with the id of one that exists', async () => {
+      const sent = asSent(await read());
+      sent.statuses[1]!.isNew = true;
+      await refused(sent, /In progress is sent as new, but it is already here/);
+    });
+
+    it('a status sent twice', async () => {
+      const sent = asSent(await read());
+      sent.statuses.push({ ...sent.statuses[1]!, name: 'Again' });
+      await refused(sent, /A status is listed twice/);
+      const twice = added('One', 'active');
+      sent.statuses.splice(4, 1, twice, { ...twice, name: 'Two' });
+      await refused(sent, /A status is listed twice/);
+    });
+
+    it('a status that is neither kept nor removed, or is both', async () => {
+      const sent = asSent(await read());
+      await refused(
+        { ...sent, statuses: sent.statuses.filter((item) => item.name !== 'In review') },
+        /In review is neither kept nor removed/,
+      );
+      await refused(
+        { ...sent, removed: [{ id: status['In review'], moveTo: status.Done }] },
+        /A status is both kept and removed/,
+      );
+    });
+
+    it('issues sent to a status that goes, or a move that uses one', async () => {
+      const sent = asSent(await read());
+      const statuses = sent.statuses.filter((item) => item.name !== 'In review');
+      const id = status['In review'];
+      await refused(
+        { ...sent, statuses, removed: [{ id, moveTo: id }] },
+        /Choose where the issues of a removed status go/,
+      );
+      await refused(
+        {
+          ...sent,
+          statuses,
+          removed: [{ id, moveTo: status.Done }],
+          moves: [{ fromStatusId: id, toStatusId: status.Done }],
+        },
+        /A move still uses In review, which isn't kept/,
+      );
+    });
+
+    it('two statuses with one name, whatever the capitals', async () => {
+      const sent = asSent(await read());
+      await refused(
+        { ...sent, statuses: [...sent.statuses, added('in REVIEW', 'active')] },
+        /Two statuses are called/,
+      );
+    });
+
+    it('the last To do or Done status going, or changing category', async () => {
+      const sent = asSent(await read());
+      for (const [name, says] of [
+        ['To do', /Keep at least one To do status/],
+        ['Done', /Keep at least one Done status/],
+      ] as const) {
+        await refused(
+          {
+            ...sent,
+            statuses: sent.statuses.filter((item) => item.name !== name),
+            removed: [{ id: status[name], moveTo: status['In progress'] }],
+          },
+          says,
+        );
+        await refused(
+          {
+            ...sent,
+            statuses: sent.statuses.map((item) =>
+              item.name === name ? { ...item, category: 'active' } : item,
+            ),
+          },
+          says,
+        );
+      }
+    });
+
+    it('half a place', async () => {
+      const sent = asSent(await read());
+      sent.statuses[0]!.x = 40;
+      await refused(sent, /needs both x and y/);
+    });
+
+    it('removing a status without sending the rest', async () => {
+      const { statuses: _, ...sent } = asSent(await read());
+      await refused(
+        { ...sent, removed: [{ id: status['In review'], moveTo: status.Done }] },
+        /Send every status when you remove one/,
+      );
+    });
+  });
+
+  it('lets only one of two people save, and keeps all of theirs', async () => {
+    const sent = asSent(await read());
+    const with_ = (name: string) => {
+      const mine = added(name, 'active');
+      return {
+        ...sent,
+        workflow: 'restricted',
+        statuses: [...sent.statuses, mine],
+        moves: [{ name, fromStatusId: null, toStatusId: mine.id }],
+      };
+    };
+    const answers = await Promise.all([send(with_('Blocked')), send(with_('Testing'))]);
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(answers.find((answer) => answer.status === 409)!.body.error.code).toBe(
+      'settings_changed',
+    );
+    const after = await read();
+    expect(after).toEqual(answers.find((answer) => answer.status === 200)!.body);
+    expect(after.statuses).toHaveLength(5);
+    expect(after.settingsVersion).toBe(sent.settingsVersion + 1);
+  });
+
+  it('refuses the board to someone who saw it before the drawing was saved', async () => {
+    const { body: board } = await world.manager.get(boardAt()).expect(200);
+    await saved(asSent(await read()));
+    const late = await world.manager.put(boardAt(), {
+      settingsVersion: board.settingsVersion,
+      statuses: board.statuses,
+      columns: [],
+    });
+    expect(late.status).toBe(409);
+  });
+
+  describe('history', () => {
+    it('says only that the drawing changed when nothing but places did', async () => {
+      const sent = asSent(await read());
+      sent.statuses[0]!.x = 12_345;
+      sent.statuses[0]!.y = 54_321;
+      await saved(sent);
+      const rows = await changes();
+      expect(rows[0]!.action).toBe('workflow.changed');
+      expect(rows[0]!.newValue).toEqual({ workflow: 'open', moves: [], arranged: true });
+      expect(JSON.stringify(rows)).not.toMatch(/12345|54321/);
+      expect(rows.some((row) => row.action === 'board.changed')).toBe(false);
+    });
+
+    it('does not say so when anything else changed, or nothing did', async () => {
+      await saved(asSent(await read()));
+      expect((await changes())[0]!.newValue).not.toHaveProperty('arranged');
+
+      const sent = asSent(await read());
+      Object.assign(sent.statuses[0]!, { x: 8, y: 8 });
+      sent.moves = [{ fromStatusId: null, toStatusId: status.Done! }];
+      await saved(sent);
+      expect((await changes())[0]!.newValue).not.toHaveProperty('arranged');
+
+      const again = asSent(await read());
+      Object.assign(again.statuses[0]!, { x: 16, y: 8, name: 'Waiting' });
+      await saved(again);
+      const rows = (await changes()).slice(0, 2);
+      expect(rows.map((row) => row.action).sort()).toEqual(['board.changed', 'workflow.changed']);
+      expect(rows.some((row) => 'arranged' in row.newValue)).toBe(false);
+    });
+
+    it('keeps the names of moves, and the names statuses had at the time', async () => {
+      const first = asSent(await read());
+      first.workflow = 'restricted';
+      first.moves = [{ name: 'Start', fromStatusId: status['To do']!, toStatusId: status.Done! }];
+      await saved(first);
+      const second = asSent(await read());
+      const shipped = added('Shipped', 'done');
+      second.statuses[0]!.name = 'Waiting';
+      second.statuses.push(shipped);
+      second.moves = [{ name: 'Ship it', fromStatusId: status['To do']!, toStatusId: shipped.id }];
+      await saved(second);
+      const rows = await changes();
+      const row = rows.find((item) => item.action === 'workflow.changed')!;
+      expect(row.oldValue.moves).toEqual([
+        expect.objectContaining({ name: 'Start', from: 'To do', to: 'Done' }),
+      ]);
+      expect(row.newValue.moves).toEqual([
+        expect.objectContaining({ name: 'Ship it', from: 'Waiting', to: 'Shipped' }),
+      ]);
+      const board = rows.find((item) => item.action === 'board.changed')!;
+      expect(board.newValue).toMatchObject({ issuesMoved: 0 });
+      expect(board.newValue.statuses).toContainEqual({ name: 'Shipped', category: 'done' });
+    });
+  });
+});
+
 describe('removing a status that moves use', () => {
   it('takes its moves with it, and leaves the rest', async () => {
     const workflowAt = `${world.base}/projects/MED/workflow`;
@@ -614,6 +1268,37 @@ describe('what the screens are told', () => {
     expect((body.moves as { allowed: boolean }[]).every((move) => move.allowed)).toBe(true);
   });
 
+  it('gives the name of the move that applies, and none while the workflow is open', async () => {
+    await restrict(
+      { name: 'Start work', from: status['To do'], to: status['In progress']! },
+      { name: 'Finish', from: null, to: status.Done! },
+      // The exact move wins, so its empty name does too.
+      { name: 'Ask for a review', from: null, to: status['In review']! },
+      { from: status['To do'], to: status['In review']! },
+    );
+    const issue = await made();
+    const names = async () => {
+      const { body } = await world.developer.get(issueAt(issue.key)).expect(200);
+      return Object.fromEntries(
+        (body.moves as { name: string; move: string | null }[]).map((row) => [row.name, row.move]),
+      );
+    };
+    expect(await names()).toEqual({
+      'In progress': 'Start work',
+      'In review': null,
+      Done: 'Finish',
+    });
+    await changed(issue.key, { statusId: status['In progress'] });
+    // Nothing leads back to To do, so there is no name to give.
+    expect(await names()).toEqual({
+      'To do': null,
+      'In review': 'Ask for a review',
+      Done: 'Finish',
+    });
+    await asOwner(`update projects set workflow = 'open' where id = $1`, [world.projectId]);
+    expect(Object.values(await names())).toEqual([null, null, null]);
+  });
+
   it('answers a project manager differently from a developer', async () => {
     await restrict({ from: status['To do'], to: status.Done!, who: 'managers' });
     const issue = await made();
@@ -683,12 +1368,13 @@ describe('what Claude is told', () => {
     expect(open.workflow).toBe(null);
 
     await restrict(
-      { from: status['To do'], to: status['In progress']! },
+      { name: 'Start work', from: status['To do'], to: status['In progress']! },
       { from: null, to: status.Done!, who: 'managers', fields: ['points'], subtasks: true },
     );
     const read = await claude.ok('get_project', { project: 'MED' });
     expect(read.workflow).toEqual([
       {
+        name: 'Start work',
         from: 'To do',
         to: 'In progress',
         who: 'anyone',
@@ -696,6 +1382,7 @@ describe('what Claude is told', () => {
         subtasks_done: false,
       },
       {
+        name: null,
         from: 'Any status',
         to: 'Done',
         who: 'managers',

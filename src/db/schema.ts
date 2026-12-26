@@ -273,6 +273,9 @@ export const statuses = pgTable(
     position: integer('position').notNull(),
     /** Empty when the status isn't on the board. Its issues then show only in lists and search. */
     columnId: uuid('column_id'),
+    /** Its place on the workflow canvas, for everyone. Both empty until someone saves the drawing. */
+    canvasX: integer('canvas_x'),
+    canvasY: integer('canvas_y'),
   },
   (t) => [
     unique('statuses_workspace_id').on(t.workspaceId, t.id),
@@ -292,6 +295,7 @@ export const statuses = pgTable(
     }),
     inWorkspace(),
     check('statuses_category', sql`category in ('todo', 'active', 'done')`),
+    check('statuses_canvas', sql`(canvas_x is null) = (canvas_y is null)`),
   ],
 );
 
@@ -306,6 +310,8 @@ export const workflowTransitions = pgTable(
     createdAt: createdAt(),
     workspaceId: workspaceId().references(() => workspaces.id),
     projectId: uuid('project_id').notNull(),
+    /** What people call it, such as "Start work". Empty when it has no name. */
+    name: text('name'),
     /** Empty for "any status". */
     fromStatusId: uuid('from_status_id'),
     toStatusId: uuid('to_status_id').notNull(),

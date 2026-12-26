@@ -301,6 +301,12 @@ const getProject = tool({
     workflow: z
       .array(
         z.object({
+          name: z
+            .string()
+            .nullable()
+            .describe(
+              'What the team calls this move, such as "Start work". null when it has no name',
+            ),
           from: z.string().describe('A status name, or "Any status"'),
           to: z.string(),
           who: c.moveWho,

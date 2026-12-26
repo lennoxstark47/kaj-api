@@ -16,6 +16,7 @@ export const contents = (world: World) =>
      union all select 'p', md5(string_agg(p::text, '|' order by id)) from projects p where workspace_id = $1
      union all select 'pm', md5(string_agg(x::text, '|' order by id)) from project_members x where workspace_id = $1
      union all select 'st', md5(string_agg(s::text, '|' order by id)) from statuses s where workspace_id = $1
+     union all select 'wt', md5(string_agg(x::text, '|' order by id)) from workflow_transitions x where workspace_id = $1
      union all select 'bc', md5(string_agg(b::text, '|' order by id)) from board_columns b where workspace_id = $1
      union all select 'n', md5(string_agg(n::text, '|' order by id)) from issues n where workspace_id = $1
      union all select 's', md5(string_agg(s::text, '|' order by id)) from sprints s where workspace_id = $1
