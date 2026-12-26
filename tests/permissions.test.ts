@@ -16,7 +16,12 @@ const requirements: [row: string, permissions: ProjectPermission[], answers: str
     'yes yes yes',
   ],
   ['Create, change and archive issues', ['issue.write'], 'no yes yes'],
-  ['See pull requests, and what automation rules did', ['development.view'], 'no yes yes'],
+  [
+    'See pull requests, and what automation rules did',
+    ['development.view', 'automation.view'],
+    'no yes yes',
+  ],
+  ['Create, change and turn on automation rules', ['automation.manage'], 'no no yes'],
   ['Log own time', ['time.log_own'], 'no yes yes'],
   ['Create, start and complete sprints', ['sprint.manage'], 'no no yes'],
   ['Make a move a restricted workflow keeps for managers', ['issue.move_restricted'], 'no no yes'],

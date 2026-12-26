@@ -32,6 +32,18 @@ beforeAll(async () => {
        select $1, $2, null, id from statuses where project_id = $2 order by position limit 1`,
       [world.workspaceId, world.projectId],
     );
+    await asOwner(
+      `with rule as (
+         insert into automation_rules
+           (workspace_id, project_id, name, position, trigger, conditions, actions, enabled, acts_for)
+         values ($1, $2, 'A rule', 0, '{"kind":"comment"}', '[]', '[]', false, $3) returning id)
+       insert into automation_runs
+         (workspace_id, rule_id, issue_id, event_id, chain_id, step, result, details)
+       select $1, rule.id, i.id, gen_random_uuid(), gen_random_uuid(), 1, 'nothing',
+         '{"start":{"kind":"comment"},"why":"already"}' from rule, issues i
+       where i.project_id = $2 limit 1`,
+      [world.workspaceId, world.projectId, world.manager.id],
+    );
     // Finished, so that the worker in tests/jobs.test.ts leaves it alone.
     await asOwner(
       `insert into jobs (workspace_id, kind, payload, finished_at) values ($1, 'test.none', '{}', now())`,
@@ -109,6 +121,8 @@ const tenantTables = [
   'pull_request_commits',
   'issue_pull_requests',
   'github_sign_ins',
+  'automation_rules',
+  'automation_runs',
 ];
 
 /** The database's own message. Drizzle wraps it. */

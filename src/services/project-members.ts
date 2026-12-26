@@ -3,6 +3,7 @@ import type { ProjectRole } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
 import { memberships, projectMembers, projects, users } from '../db/schema.js';
 import { record } from './activity.js';
+import { pauseRulesOf } from './automation/pausing.js';
 import type { Ctx } from './context.js';
 import { conflict, notFound } from './errors.js';
 import { can, requirePermission } from './permissions.js';
@@ -113,6 +114,7 @@ export async function setProjectMember(ctx: Ctx, key: string, userId: string, ro
       });
       if (!keepsManaging) await requireOtherManager(tx, project, userId);
       await tx.update(projectMembers).set({ role }).where(eq(projectMembers.id, before.id));
+      await pauseRulesOf(tx, ctx, userId);
       await record(tx, ctx, {
         projectId: project.id,
         action: 'member.role_changed',
@@ -137,6 +139,7 @@ export async function removeProjectMember(ctx: Ctx, key: string, userId: string)
     await requireOtherManager(tx, project, userId);
     await replaceLead(tx, project, userId);
     await tx.delete(projectMembers).where(eq(projectMembers.id, before.id));
+    await pauseRulesOf(tx, ctx, userId);
     await record(tx, ctx, {
       projectId: project.id,
       action: 'member.removed',

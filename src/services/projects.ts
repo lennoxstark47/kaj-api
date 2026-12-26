@@ -153,13 +153,18 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
           where i.project_id = ${projects.id} and i.archived_at is null
             and i.assignee_id = ${ctx.userId}
             and i.type not in ('epic', 'subtask') and s.category <> 'done')`,
-        lastChange: sql<{ at: string; action: string; by: string; throughClaude: boolean }>`(
+        lastChange: sql<{
+          at: string;
+          action: string;
+          by: string;
+          throughClaude: boolean;
+        }>`(
           select json_build_object('at', a.created_at, 'action', a.action, 'by', u.name,
             'throughClaude', a.access_token_id is not null)
           from activity a join users u on u.id = a.actor_id
           where a.workspace_id = ${projects.workspaceId} and a.project_id = ${projects.id}
-            -- Not everyone may know about time or pull requests.
-            and split_part(a.action, '.', 1) not in ('time', 'timesheet', 'development')
+            -- Not everyone may know about time, pull requests or rules.
+            and split_part(a.action, '.', 1) not in ('time', 'timesheet', 'development', 'rule')
           order by a.created_at desc limit 1)`,
       })
       .from(projects)

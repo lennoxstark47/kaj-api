@@ -25,6 +25,9 @@ const tablePrivileges: Record<string, string> = {
     'select (id, created_at, workspace_id, user_id, name, client_label, scopes, last_used_at, expires_at, revoked_at), insert, update (revoked_at)',
   request_keys: 'select, insert, delete',
   activity: 'select, insert',
+  automation_rules:
+    'select, insert, update (name, position, trigger, conditions, actions, enabled, enabled_at, acts_for, changed_at, paused_reason, paused_at, failures, version, removed_at)',
+  automation_runs: 'select, insert',
   jobs: 'select, insert, update (run_at, taken_until, attempts, finished_at, failed_at)',
   github_installations:
     'select, insert, update (account_name, account_type, read_at, suspended_at, removed_at)',

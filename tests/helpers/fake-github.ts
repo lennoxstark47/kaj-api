@@ -78,6 +78,9 @@ export type FakePull = {
   draft: boolean;
   merged: boolean;
   fork: 'no' | 'yes' | 'deleted';
+  /** The branch it goes into. */
+  into: string;
+  opened: Date;
   commits: FakeCommit[];
   reviews: { login: string; state: string }[];
   reviewers: string[];
@@ -165,10 +168,10 @@ export async function startFakeGithub({
         sha: pull.commits.at(-1)!.sha,
         repo: pull.fork === 'deleted' ? null : { id: pull.fork === 'yes' ? 5 : repository.id },
       },
-      base: { ref: 'main', repo: { id: repository.id } },
+      base: { ref: pull.into, repo: { id: repository.id } },
       requested_reviewers: pull.reviewers.map((login) => ({ login })),
       requested_teams: [],
-      created_at: '2026-12-20T10:00:00Z',
+      created_at: pull.opened.toISOString(),
       updated_at: pull.updated.toISOString(),
       closed_at: pull.state === 'closed' ? pull.updated.toISOString() : null,
       merged_at: pull.merged ? pull.updated.toISOString() : null,
@@ -292,6 +295,8 @@ export async function startFakeGithub({
         draft: false,
         merged: false,
         fork: 'no',
+        into: 'main',
+        opened: new Date(Date.UTC(2026, 11, 20, 10)),
         commits: [newCommit()],
         reviews: [],
         reviewers: [],

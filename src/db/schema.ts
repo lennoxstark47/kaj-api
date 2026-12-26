@@ -17,6 +17,8 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { RuleAction, RuleCondition, RuleTrigger } from '../contract/index.js';
+import type { RunDetails } from '../services/automation/details.js';
 
 /**
  * Every tenant table has workspace_id, a policy, and links that include workspace_id.
@@ -622,6 +624,8 @@ export const comments = pgTable(
     body: text('body').notNull(),
     /** Set when it was written through Claude. */
     accessTokenId: uuid('access_token_id'),
+    /** Set when a rule wrote it, for its author. */
+    automationRuleId: uuid('automation_rule_id'),
     editedAt: at('edited_at'),
     deletedAt: at('deleted_at'),
   },
@@ -636,6 +640,11 @@ export const comments = pgTable(
       name: 'comments_author',
       columns: [t.workspaceId, t.authorId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'comments_rule',
+      columns: [t.workspaceId, t.automationRuleId],
+      foreignColumns: [automationRules.workspaceId, automationRules.id],
     }),
     foreignKey({
       name: 'comments_token',
@@ -739,6 +748,100 @@ export const timesheets = pgTable(
   ],
 );
 
+/**
+ * When one thing happens, if all conditions are true, do these actions. trigger, conditions and
+ * actions follow the schemas in contract/ and hold ids, so renaming a status breaks nothing.
+ */
+export const automationRules = pgTable(
+  'automation_rules',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    /** Rules run in this order. */
+    position: integer('position').notNull(),
+    trigger: jsonb('trigger').$type<RuleTrigger>().notNull(),
+    conditions: jsonb('conditions').$type<RuleCondition[]>().notNull(),
+    actions: jsonb('actions').$type<RuleAction[]>().notNull(),
+    enabled: boolean('enabled').notNull(),
+    /** Since when. What happened before doesn't start it. */
+    enabledAt: at('enabled_at'),
+    /** Whoever turned it on or last changed it. It never does what they can't do now. */
+    actsFor: uuid('acts_for').notNull(),
+    changedAt: at('changed_at').notNull().defaultNow(),
+    /** Kaj turned it off: its person can't any more, a status is gone, or it kept being refused. */
+    pausedReason: text('paused_reason', { enum: ['person', 'status', 'failures'] }),
+    pausedAt: at('paused_at'),
+    /** Refusals in a row. */
+    failures: integer('failures').notNull().default(0),
+    version: integer('version').notNull().default(1),
+    /** Kept, because history points to it. */
+    removedAt: at('removed_at'),
+  },
+  (t) => [
+    unique('automation_rules_workspace_id').on(t.workspaceId, t.id),
+    index('automation_rules_project').on(t.projectId, t.position),
+    index('automation_rules_person').on(t.workspaceId, t.actsFor),
+    foreignKey({
+      name: 'automation_rules_project_link',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'automation_rules_acts_for',
+      columns: [t.workspaceId, t.actsFor],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('automation_rules_reason', sql`paused_reason in ('person', 'status', 'failures')`),
+    check('automation_rules_paused', sql`(paused_reason is null) = (paused_at is null)`),
+    check(
+      'automation_rules_on',
+      sql`not enabled or (enabled_at is not null and paused_at is null)`,
+    ),
+    check('automation_rules_removed', sql`removed_at is null or not enabled`),
+  ],
+);
+
+/** What a rule did about one event. Kept for 90 days. Holds ids and field names, never titles. */
+export const automationRuns = pgTable(
+  'automation_runs',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    ruleId: uuid('rule_id').notNull(),
+    issueId: uuid('issue_id').notNull(),
+    /** What happened. With the rule it is unique, so a repeated job does nothing. */
+    eventId: uuid('event_id').notNull(),
+    /** Shared by rules that started each other. */
+    chainId: uuid('chain_id').notNull(),
+    step: integer('step').notNull(),
+    result: text('result', { enum: ['done', 'nothing', 'refused', 'stopped'] }).notNull(),
+    details: jsonb('details').$type<RunDetails>().notNull(),
+  },
+  (t) => [
+    unique('automation_runs_rule_event').on(t.ruleId, t.eventId),
+    index('automation_runs_rule').on(t.ruleId, t.createdAt),
+    index('automation_runs_workspace').on(t.workspaceId, t.createdAt),
+    index('automation_runs_chain').on(t.chainId),
+    foreignKey({
+      name: 'automation_runs_rule_link',
+      columns: [t.workspaceId, t.ruleId],
+      foreignColumns: [automationRules.workspaceId, automationRules.id],
+    }),
+    foreignKey({
+      name: 'automation_runs_issue',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    inWorkspace(),
+    check('automation_runs_result', sql`result in ('done', 'nothing', 'refused', 'stopped')`),
+  ],
+);
+
 export const activity = pgTable(
   'activity',
   {
@@ -753,6 +856,8 @@ export const activity = pgTable(
     accessTokenId: uuid('access_token_id'),
     /** Set when it happened on GitHub. The person is then the one who connected the account. */
     githubInstallationId: uuid('github_installation_id'),
+    /** Set when a rule did it. The person is then the one it acts for. */
+    automationRuleId: uuid('automation_rule_id'),
     requestId: uuid('request_id').notNull(),
     action: text('action').notNull(),
     field: text('field'),
@@ -781,6 +886,11 @@ export const activity = pgTable(
       name: 'activity_github',
       columns: [t.workspaceId, t.githubInstallationId],
       foreignColumns: [githubInstallations.workspaceId, githubInstallations.id],
+    }),
+    foreignKey({
+      name: 'activity_rule',
+      columns: [t.workspaceId, t.automationRuleId],
+      foreignColumns: [automationRules.workspaceId, automationRules.id],
     }),
     foreignKey({
       name: 'activity_token',

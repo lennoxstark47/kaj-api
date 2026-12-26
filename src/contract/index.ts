@@ -181,7 +181,7 @@ export const boardQuery = z.object({
     .pipe(z.array(issueType)),
 });
 export const projectActivityQuery = z.object({
-  by: z.enum(['everyone', 'people', 'claude', 'github']).default('everyone'),
+  by: z.enum(['everyone', 'people', 'claude', 'github', 'rule']).default('everyone'),
   change: z
     .enum(['any', 'created', 'status', 'details', 'comments', 'archived', 'time'])
     .default('any'),
@@ -325,6 +325,8 @@ export const boardSettings = z.object({
       columnId: id.nullable(),
       /** Issues in it, archived ones included. */
       issues: z.int(),
+      /** Rules that are on and use it. They pause if it is removed. */
+      rules: z.array(z.string()),
     }),
   ),
   columns: z.array(
@@ -335,6 +337,166 @@ export const boardSettings = z.object({
       maxCards: z.int().nullable(),
     }),
   ),
+});
+/* Automation: when one thing happens, if all conditions are true, do these actions in order. */
+
+/** An exact branch, or a beginning followed by a star, such as "release/*". Empty for any branch. */
+const branchPattern = z
+  .string()
+  .trim()
+  .min(1, 'Enter a branch, or leave it out')
+  .max(200, 'Use 200 characters or fewer')
+  .refine((text) => /^[^*\s]+\*?$|^\*$/.test(text), 'Use a branch such as main or release/*')
+  .refine(storable, 'Remove the hidden character')
+  .nullable()
+  .default(null);
+export const ruleField = z.enum([
+  'assignee',
+  'priority',
+  'points',
+  'estimate',
+  'due',
+  'labels',
+  'sprint',
+  'epic',
+  'type',
+]);
+export const ruleTrigger = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('created') }),
+  /** Empty for any status. */
+  z.strictObject({
+    kind: z.literal('status'),
+    from: id.nullable().default(null),
+    to: id.nullable().default(null),
+  }),
+  z.strictObject({ kind: z.literal('field'), field: ruleField }),
+  z.strictObject({ kind: z.literal('comment') }),
+  z.strictObject({ kind: z.literal('subtasks') }),
+  z.strictObject({ kind: z.literal('pull_opened'), branch: branchPattern }),
+  z.strictObject({
+    kind: z.literal('pull_merged'),
+    branch: branchPattern,
+    /** Wait until every linked pull request is merged or closed. */
+    every: z.boolean().default(true),
+  }),
+  z.strictObject({ kind: z.literal('checks_failed') }),
+]);
+const isOrNot = z.enum(['is', 'is_not']);
+/** An id, or null for "is empty". Only "is" goes with empty. */
+const idOrEmpty = id.nullable();
+export const ruleCondition = z
+  .discriminatedUnion('field', [
+    z.strictObject({ field: z.literal('type'), is: isOrNot, value: issueType }),
+    z.strictObject({ field: z.literal('status'), is: isOrNot, value: id }),
+    z.strictObject({ field: z.literal('category'), is: isOrNot, value: statusCategory }),
+    z.strictObject({ field: z.literal('priority'), is: isOrNot, value: priority }),
+    z.strictObject({ field: z.literal('assignee'), is: isOrNot, value: idOrEmpty }),
+    z.strictObject({ field: z.literal('label'), is: isOrNot, value: idOrEmpty }),
+    z.strictObject({ field: z.literal('epic'), is: isOrNot, value: idOrEmpty }),
+    z.strictObject({ field: z.literal('sprint'), is: isOrNot, value: z.literal('active') }),
+  ])
+  .refine(
+    (condition) => condition.value !== null || condition.is === 'is',
+    'Choose a value for "is not"',
+  );
+export const ruleAction = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('status'), statusId: id }),
+  /** A person by id, the reporter, or nobody. */
+  z.strictObject({
+    kind: z.literal('assign'),
+    to: z.union([z.literal('reporter'), z.literal('nobody'), id], 'Choose who to assign'),
+  }),
+  z.strictObject({ kind: z.literal('priority'), priority }),
+  z.strictObject({ kind: z.literal('add_label'), labelId: id }),
+  z.strictObject({ kind: z.literal('remove_label'), labelId: id }),
+  z.strictObject({ kind: z.literal('sprint'), to: z.enum(['active', 'backlog']) }),
+  /** {issue} becomes its key, and {pull request} the number of the one that started the rule. */
+  z.strictObject({
+    kind: z.literal('comment'),
+    body: longText(2_000).refine((text) => text.trim() !== '', 'Write the comment'),
+  }),
+]);
+const ruleShape = {
+  name: z
+    .string()
+    .overwrite((text) => text.replace(/\s+/g, ' ').trim())
+    .min(1, 'Enter a name')
+    .max(80, 'Use 80 characters or fewer')
+    .refine(storable, 'Remove the hidden character'),
+  trigger: ruleTrigger,
+  conditions: z.array(ruleCondition).max(5, 'Use 5 conditions or fewer'),
+  actions: z.array(ruleAction).min(1, 'Choose what the rule does').max(5, 'Use 5 actions or fewer'),
+  enabled: z.boolean(),
+};
+/** A rule did it, for the person in "by". Both are empty for someone who may not see rules. */
+export const byRule = z.object({ id: id.nullable(), name: z.string().nullable() }).nullable();
+export const createRuleBody = z.object({
+  ...ruleShape,
+  conditions: ruleShape.conditions.default([]),
+  enabled: ruleShape.enabled.default(false),
+});
+export const updateRuleBody = z
+  .object(ruleShape)
+  .partial()
+  .extend({ version })
+  .refine((body) => Object.keys(body).length > 1, 'Send something to change');
+export const ruleOrderBody = z.object({ rules: z.array(id).max(200) });
+export const ruleResult = z.enum(['done', 'nothing', 'refused', 'stopped']);
+const rulePerson = z.object({ id, name: z.string() });
+export const rule = z.object({
+  id,
+  name: z.string(),
+  trigger: ruleTrigger,
+  conditions: z.array(ruleCondition),
+  actions: z.array(ruleAction),
+  enabled: z.boolean(),
+  /** Whoever turned it on or last changed it. It can only do what they can. */
+  actsFor: rulePerson,
+  changedAt: when,
+  /** Kaj turned it off by itself, and why. */
+  paused: z.object({ at: when, reason: z.string() }).nullable(),
+  lastRun: z.object({ at: when, result: ruleResult }).nullable(),
+  /** Removed, and kept because history points to it. */
+  removed: z.boolean(),
+  version: z.int(),
+});
+/** What a rule can refer to, so that its ids can be shown as names and chosen. */
+export const ruleChoices = z.object({
+  statuses: z.array(z.object({ id, name: z.string(), category: statusCategory })),
+  labels: z.array(z.object({ id, name: z.string() })),
+  epics: z.array(z.object({ id, key: z.string(), title: z.string() })),
+  people: z.array(rulePerson),
+  /** The project uses a repository, so pull requests can start a rule. */
+  github: z.boolean(),
+});
+export const ruleList = z.object({
+  /** In the order they run. */
+  rules: z.array(rule),
+  /** The most that can be on at once. */
+  mostActive: z.int(),
+  choices: ruleChoices,
+});
+export const ruleRunsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  after: id.optional(),
+});
+export const ruleRuns = z.object({
+  rule,
+  choices: ruleChoices,
+  /** Newest first, for 90 days. */
+  runs: z.array(
+    z.object({
+      id,
+      at: when,
+      issue: z.object({ key: z.string() }),
+      /** In words, such as "Pull request 128 merged". */
+      startedBy: z.string(),
+      result: ruleResult,
+      /** In words: what it changed, or why it didn't. */
+      details: z.string(),
+    }),
+  ),
+  next: id.nullable(),
 });
 /** The parts of one move in a restricted workflow. */
 export const moveWho = z.enum(['anyone', 'assignee', 'managers']);
@@ -433,6 +595,8 @@ export const workflowSettings = z.object({
       y: z.int().nullable(),
       /** Issues in it, archived ones included. */
       issues: z.int(),
+      /** Rules that are on and use it. They pause if it is removed. */
+      rules: z.array(z.string()),
     }),
   ),
   moves: z.array(
@@ -814,10 +978,10 @@ export const issue = z.object({
   archived: z.boolean(),
   createdAt: when,
   completedAt: when.nullable(),
-  lastChange: z.object({ at: when, by: person, throughClaude: z.boolean() }),
+  lastChange: z.object({ at: when, by: person, throughClaude: z.boolean(), rule: byRule }),
   permissions: z.array(z.string()),
 });
-const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean() });
+const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean(), rule: byRule });
 export const comment = entry.extend({
   kind: z.literal('comment'),
   body: z.string(),
@@ -1022,3 +1186,7 @@ export const apiError = z.object({
 export type WorkspaceRole = z.infer<typeof workspaceRole>;
 export type IssueType = z.infer<typeof issueType>;
 export type ProjectRole = z.infer<typeof projectRole>;
+export type RuleTrigger = z.infer<typeof ruleTrigger>;
+export type RuleCondition = z.infer<typeof ruleCondition>;
+export type RuleAction = z.infer<typeof ruleAction>;
+export type RuleResult = z.infer<typeof ruleResult>;

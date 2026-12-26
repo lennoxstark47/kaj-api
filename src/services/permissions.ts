@@ -27,6 +27,9 @@ const projectPermissions = {
   'issue.write': ['developer', 'manager'],
   // Pull requests and their commits. A viewer is often a client, and their titles aren't for them.
   'development.view': ['developer', 'manager'],
+  // A card that moves by itself shouldn't be a mystery to those who work on it.
+  'automation.view': ['developer', 'manager'],
+  'automation.manage': ['manager'],
   'time.log_own': ['developer', 'manager'],
   // Developers only while the project shares time. visibleTime() then limits it by date (phase 5).
   'time.read_shared': ['developer:if-time-shared', 'manager'],

@@ -12,6 +12,7 @@ import {
   pullRequests,
 } from '../../db/schema.js';
 import { record } from '../activity.js';
+import { notice } from '../automation/events.js';
 import { addJobOnce, WaitUntil, type Job } from '../jobs.js';
 import { refreshInstallation } from './installations.js';
 import { findKeys } from './keys.js';
@@ -245,17 +246,51 @@ async function savePull(
         ...(gone ? { oldValue: about } : { newValue: about }),
       },
     );
+  /** Rules answer what happened on GitHub, not what a person links by hand. */
+  type Started = 'pull_opened' | 'pull_merged' | 'pull_closed' | 'checks_failed';
+  const start = (issue: { issueId: string; projectId: string }, kind: Started, event?: string) =>
+    notice(
+      tx,
+      source,
+      issue.projectId,
+      [{ issue: issue.issueId, kind, pull: id, ...(event ? { event } : { first: 1 }) }],
+      pull.values,
+    );
   const { stayed, linked, unlinked } = await updateLinks(tx, source, id, pull.texts);
-  for (const issue of linked) await note(issue, 'linked');
+  const isOpen = pull.values.state === 'open' || pull.values.state === 'draft';
+  for (const issue of linked) {
+    await note(issue, 'linked');
+    // One that was opened and merged while Kaj was away is only merged: "opened" is over.
+    if (pull.values.state === 'merged') await start(issue, 'pull_merged');
+    if (isOpen) await start(issue, 'pull_opened');
+    if (isOpen && checks === 'failed') await start(issue, 'checks_failed');
+  }
   for (const issue of unlinked) await note(issue, 'unlinked', true);
   const now = pull.values.state;
   if (before && before.state !== now) {
     const wasOver = before.state === 'merged' || before.state === 'closed';
     const action = now === 'merged' || now === 'closed' ? now : wasOver ? 'reopened' : null;
-    if (action) for (const issue of stayed) await note(issue, action);
+    for (const issue of action ? stayed : []) {
+      const event = await note(issue, action!);
+      await start(
+        issue,
+        action === 'merged' ? 'pull_merged' : action === 'closed' ? 'pull_closed' : 'pull_opened',
+        event,
+      );
+    }
+  }
+  if (before && isOpen && failsNow(before, { ...pull.values, checks })) {
+    for (const issue of stayed) await start(issue, 'checks_failed', crypto.randomUUID());
   }
   return id;
 }
+
+/** Its checks failed since the last time, or failed again after a new commit. */
+const failsNow = (
+  before: { checks: string; headCommit: string },
+  now: { checks: string; headCommit: string },
+) =>
+  now.checks === 'failed' && (before.checks !== 'failed' || before.headCommit !== now.headCommit);
 
 /** Makes the links fit the keys. Those that a person added or removed stay as they are. */
 async function updateLinks(tx: Tx, source: Source, id: string, texts: (string | null)[]) {
@@ -335,6 +370,22 @@ export async function refreshPullRequest(
   });
 }
 
+const linkedIssues = (tx: Tx, source: Source, pullId: string) =>
+  tx
+    .select({ issueId: issues.id, projectId: issues.projectId })
+    .from(issuePullRequests)
+    .innerJoin(issues, eq(issues.id, issuePullRequests.issueId))
+    .where(
+      and(
+        eq(issuePullRequests.pullRequestId, pullId),
+        eq(issuePullRequests.removedByHand, false),
+        inArray(
+          issues.projectId,
+          source.projects.map((project) => project.id),
+        ),
+      ),
+    );
+
 /** The job after a message about checks. They change often, so nothing else is asked for. */
 export async function refreshChecks(
   job: Work,
@@ -365,12 +416,24 @@ export async function refreshChecks(
   await withCurrentName(job, source, async (current) => {
     const checksReadAt = new Date();
     const checks = await readChecks(current, commit);
-    await inside(job, (tx) =>
-      tx
-        .update(pullRequests)
-        .set({ checks, checksReadAt })
-        .where(and(ending, lt(pullRequests.checksReadAt, checksReadAt))),
-    );
+    await inside(job, async (tx) => {
+      const older = and(ending, lt(pullRequests.checksReadAt, checksReadAt));
+      const before = await tx.select().from(pullRequests).where(older).for('no key update');
+      await tx.update(pullRequests).set({ checks, checksReadAt }).where(older);
+      for (const pull of before) {
+        const isOpen = pull.state === 'open' || pull.state === 'draft';
+        if (!isOpen || !failsNow(pull, { ...pull, checks })) continue;
+        for (const { issueId, projectId } of await linkedIssues(tx, current, pull.id)) {
+          await notice(
+            tx,
+            current,
+            projectId,
+            [{ issue: issueId, kind: 'checks_failed', pull: pull.id }],
+            pull,
+          );
+        }
+      }
+    });
   });
 }
 

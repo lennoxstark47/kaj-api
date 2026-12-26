@@ -3,11 +3,13 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import type { projectActivityQuery } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { activity, issues, projects, users } from '../db/schema.js';
+import { activity, automationRules, issues, projects, users } from '../db/schema.js';
+import { showRule } from './automation/shown.js';
 import type { Ctx } from './context.js';
 import { invalid } from './errors.js';
 import { findIssue } from './issue-views.js';
 import { findMoment, findPerson, findProjectKey, visibleProjects } from './names.js';
+import type { ProjectAccess } from './permissions.js';
 import { findProject } from './projects.js';
 import { visibleHistory } from './time-access.js';
 
@@ -18,6 +20,8 @@ const about = alias(users, 'about');
 /** Newest first. "after" is the id of the last change already seen. */
 async function selectChanges(
   tx: Tx,
+  ctx: Ctx,
+  inside: (ProjectAccess & { id: string })[],
   where: (SQL | undefined)[],
   { limit, after }: { limit: number; after?: string | undefined },
 ) {
@@ -27,6 +31,8 @@ async function selectChanges(
       at: activity.createdAt,
       by: { id: users.id, name: users.name },
       tokenId: activity.accessTokenId,
+      rule: { id: automationRules.id, name: automationRules.name },
+      projectId: projects.id,
       onGithub: isNotNull(activity.githubInstallationId).mapWith(Boolean),
       action: activity.action,
       field: activity.field,
@@ -40,6 +46,7 @@ async function selectChanges(
     .innerJoin(projects, eq(projects.id, activity.projectId))
     .innerJoin(users, eq(users.id, activity.actorId))
     .leftJoin(issues, eq(issues.id, activity.issueId))
+    .leftJoin(automationRules, eq(automationRules.id, activity.automationRuleId))
     .leftJoin(
       about,
       // Changes to members, time and timesheets say whose they are.
@@ -61,11 +68,16 @@ async function selectChanges(
     .limit(limit + 1);
   const shown = rows.slice(0, limit);
   return {
-    changes: shown.map(({ at, projectKey, issue, onGithub, ...row }) => ({
+    changes: shown.map(({ at, projectKey, projectId, issue, onGithub, rule, ...row }) => ({
       ...row,
       at: at.toISOString(),
       throughClaude: row.tokenId !== null,
       throughGithub: onGithub,
+      rule: showRule(
+        ctx,
+        inside.find((project) => project.id === projectId)!,
+        rule,
+      ),
       project: projectKey,
       issue: issue && {
         key: `${projectKey}-${issue.number}`,
@@ -77,12 +89,18 @@ async function selectChanges(
   };
 }
 
-/** Changes from GitHub carry the person who connected it, but that person didn't make them. */
+/** Changes from GitHub carry the person who connected it, and those by a rule the one it acts for, but
+ * neither made them. */
 const through = {
   everyone: undefined,
   claude: isNotNull(activity.accessTokenId),
   github: isNotNull(activity.githubInstallationId),
-  people: and(isNull(activity.accessTokenId), isNull(activity.githubInstallationId)),
+  rule: isNotNull(activity.automationRuleId),
+  people: and(
+    isNull(activity.accessTokenId),
+    isNull(activity.githubInstallationId),
+    isNull(activity.automationRuleId),
+  ),
 };
 
 const kinds = {
@@ -93,7 +111,7 @@ const kinds = {
   details: or(
     and(eq(activity.action, 'issue.updated'), ne(activity.field, 'status')),
     inArray(activity.action, ['project.renamed', 'project.time_settings']),
-    sql`split_part(${activity.action}, '.', 1) in ('member', 'development')`,
+    sql`split_part(${activity.action}, '.', 1) in ('member', 'development', 'rule')`,
     inArray(activity.action, ['sprint.updated', 'sprint.started', 'sprint.completed']),
     inArray(activity.action, ['board.changed', 'workflow.changed']),
   ),
@@ -115,7 +133,7 @@ export async function getProjectActivity(
       kinds[change],
       days ? sql`${activity.createdAt} > now() - make_interval(days => ${days})` : undefined,
     ];
-    return selectChanges(tx, where, { limit, after });
+    return selectChanges(tx, ctx, [project], where, { limit, after });
   });
 }
 
@@ -127,7 +145,7 @@ export type ChangeSearch = {
   project?: string | undefined;
   issue?: string | undefined;
   actor?: string | undefined;
-  via?: 'claude' | 'web' | 'github' | undefined;
+  via?: 'claude' | 'web' | 'github' | 'rule' | undefined;
   since?: string | undefined;
   limit: number;
   cursor?: string | undefined;
@@ -159,6 +177,6 @@ export async function searchChanges(ctx: Ctx, input: ChangeSearch) {
     if (after && !z.uuid().safeParse(after).success) {
       throw invalid({ cursor: 'Use the next_cursor from the last answer, unchanged.' });
     }
-    return selectChanges(tx, where, { limit: input.limit, after });
+    return selectChanges(tx, ctx, inside, where, { limit: input.limit, after });
   });
 }
