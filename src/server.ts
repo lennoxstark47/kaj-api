@@ -8,6 +8,7 @@ import { forgetOldRuns } from './services/automation/log.js';
 import { everyHour } from './services/hourly.js';
 import { forgetOldMessages } from './services/github/receive.js';
 import { askForMissedMessages } from './services/github/missed.js';
+import { planPastTries } from './services/github/past-tries.js';
 import { readOldAgain } from './services/github/pull-requests.js';
 import { githubSettings } from './services/github/settings.js';
 import { jobKinds } from './services/job-kinds.js';
@@ -33,6 +34,7 @@ export async function startServer() {
       everyHour(forgetOldMessages, failed('could not forget old GitHub messages')),
       everyHour(askForMissedMessages, failed('could not ask GitHub for missed messages')),
       everyHour(readOldAgain, failed('could not plan to read GitHub again')),
+      everyHour(planPastTries, failed('could not plan to read earlier results on GitHub')),
     );
   }
   const stopWorker = startWorker(jobKinds, (error, job) =>

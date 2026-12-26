@@ -16,6 +16,7 @@ import {
   users,
 } from '../db/schema.js';
 import { showRule } from './automation/shown.js';
+import { branchName } from './branch-name.js';
 import type { Ctx } from './context.js';
 import { notFound } from './errors.js';
 import { pullsOnCards, pullsOnIssue } from './github/pull-views.js';
@@ -163,6 +164,7 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     project: { key: project.key, name: project.name },
     type: issue.type,
     title: issue.title,
+    branch: branchName(keyOf(issue.number), issue.title),
     description: issue.description,
     status: found!.status,
     priority: issue.priority,
@@ -279,6 +281,7 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       ...card,
       claude: showMark(claude),
       key: `${project.key}-${number}`,
+      branch: branchName(`${project.key}-${number}`, card.title),
       parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
       ...(pulls.has(id) ? { pullRequests: pulls.get(id)! } : {}),
     }));

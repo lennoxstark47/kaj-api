@@ -21,6 +21,7 @@ const requirements: [row: string, permissions: ProjectPermission[], answers: str
     ['development.view', 'automation.view'],
     'no yes yes',
   ],
+  ['See who could take an issue', ['suggestion.view'], 'no yes yes'],
   ['Create, change and turn on automation rules', ['automation.manage'], 'no no yes'],
   ['Log own time', ['time.log_own'], 'no yes yes'],
   ['Create, start and complete sprints', ['sprint.manage'], 'no no yes'],

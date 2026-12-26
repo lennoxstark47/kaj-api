@@ -65,7 +65,7 @@ export async function standInForGithub(answer: (asked: Asked) => Answer | Promis
 }
 
 export type Repository = { id: number; full_name: string; private: boolean };
-type Run = { status: string; conclusion: string | null };
+type Run = { status: string; conclusion: string | null; completed_at?: string };
 type FakeCommit = { sha: string; message: string; login?: string | undefined; at: string };
 /** A pull request on the stand-in. Tests change it, and then send a message or run the jobs. */
 export type FakePull = {
@@ -82,7 +82,8 @@ export type FakePull = {
   into: string;
   opened: Date;
   commits: FakeCommit[];
-  reviews: { login: string; state: string }[];
+  /** Without a commit, of the latest one. */
+  reviews: { login: string; state: string; commit?: string; at?: string }[];
   reviewers: string[];
   updated: Date;
 };
@@ -183,7 +184,12 @@ export async function startFakeGithub({
     const pull = all.find((one) => one.number === Number(number));
     if (!pull) return { status: 404 };
     if (what === '/reviews') {
-      const said = pull.reviews.map(({ login, state }) => ({ user: { login }, state }));
+      const said = pull.reviews.map(({ login, state, commit, at }) => ({
+        user: { login },
+        state,
+        commit_id: commit ?? pull.commits.at(-1)!.sha,
+        submitted_at: at ?? '2026-12-21T12:00:00Z',
+      }));
       return { body: page(url, said) };
     }
     if (what === '/commits') {

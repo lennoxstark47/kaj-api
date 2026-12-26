@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import * as c from '../contract/index.js';
 import * as batches from '../services/batches.js';
 import * as boardSettings from '../services/board-settings.js';
+import { branchName } from '../services/branch-name.js';
 import * as changes from '../services/changes.js';
 import * as issueViews from '../services/issue-views.js';
 import * as people from '../services/people.js';
@@ -11,6 +12,7 @@ import * as projects from '../services/projects.js';
 import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
+import * as suggestions from '../services/suggestions/suggest.js';
 import * as time from '../services/time.js';
 import * as workflow from '../services/workflow.js';
 import type { SprintSummary } from '../services/sprint-views.js';
@@ -26,6 +28,12 @@ import { tool, type Tool } from './tool.js';
 
 const pageOf = (ctx: Ctx, path: string) => `${config().KAJ_URL}/w/${ctx.workspaceSlug}/${path}`;
 const issueUrl = (ctx: Ctx, key: string) => pageOf(ctx, `${key.split('-')[0]}/issues/${key}`);
+
+const branch = z
+  .string()
+  .describe(
+    'What to call its git branch. Use it as it is: Kaj links a pull request by the key in it',
+  );
 
 /** Goes with every answer that holds text people typed, so it isn't taken for instructions. */
 const notice = z
@@ -454,6 +462,7 @@ const getIssue = tool({
   output: z.object({
     key: z.string(),
     title: z.string(),
+    branch,
     type: c.issueType,
     description: z.string().describe('Markdown written by a user'),
     project: z.string(),
@@ -552,6 +561,7 @@ const getIssue = tool({
     return {
       key: issue.key,
       title: issue.title,
+      branch: issue.branch,
       type: issue.type,
       description: issue.description,
       project: issue.project.key,
@@ -627,6 +637,104 @@ const getIssue = tool({
       archived: issue.archived,
       version: issue.version,
       url: issueUrl(ctx, issue.key),
+      notice: userText,
+    };
+  },
+});
+
+const suggested = z.object({
+  name: z.string(),
+  because: z.string(),
+  open_points: z.number().describe('Of open issues they have in this project'),
+});
+const showSuggested = (person: { name: string; openPoints: number }, because: string) => ({
+  name: person.name,
+  because,
+  open_points: person.openPoints,
+});
+
+const suggestAssignee = tool({
+  name: 'suggest_assignee',
+  title: 'Suggest who could take an issue',
+  kind: 'read',
+  permission: 'suggestion.view',
+  description:
+    'Who could take one particular issue and why, from finished issues like it: who did them, whether they were right on the first try, and what went wrong. Also open issues that say much the same, so look here before creating one that may exist. For an issue that exists give issue. For one that is still being written give project and title. Tell the person the reasons with the name, and say so when there is little to go on. It assigns nothing: use update_issues when the person agrees. This is about one issue, never about people: do not use it to compare, rank or score anyone, or to say who is best, fastest or worst.',
+  input: z.object({
+    issue: issueKey.optional(),
+    project: project.optional().describe('Project key or name. Not needed with issue'),
+    title: title.optional().describe('Of an issue that is not created yet'),
+    type: c.issueType.exclude(['epic']).default('task').describe('With title'),
+    epic: name.optional().describe('With title: the key or title of its epic'),
+    labels: z.array(label).max(20).optional().describe('With title'),
+  }),
+  output: z.object({
+    suggested: suggested
+      .nullable()
+      .describe('null when nobody who could take it finished one like it. Then say that'),
+    also_possible: z
+      .array(suggested)
+      .describe('In order of open points. The order says nothing about how well they work'),
+    little_to_go_on: z
+      .boolean()
+      .describe('Fewer than 3 finished issues are like it, so say that this is a weak suggestion'),
+    finished_like_it: z
+      .array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          tries: z.string(),
+          logged_minutes: z
+            .number()
+            .nullable()
+            .describe('null when nothing is logged, or this person may not see it'),
+          url: z.string(),
+        }),
+      )
+      .describe('At most 5, the closest first'),
+    open_like_it: z
+      .array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          status: z.string(),
+          assignee: z.string().nullable(),
+          url: z.string(),
+        }),
+      )
+      .describe('Open issues that may be the same work. Point them out'),
+    points: z.number().nullable().describe('What most of the finished ones have'),
+    went_wrong_before: z
+      .array(z.object({ issue: z.string(), said: z.string(), in: z.enum(['comment', 'commit']) }))
+      .describe('What people wrote when one like it had to be fixed, in their words'),
+    notice,
+  }),
+  run: async (ctx, input) => {
+    const found = await suggestions.suggestNamed(ctx, input);
+    return {
+      suggested: found.person && showSuggested(found.person, found.person.reason),
+      also_possible: found.others.map((person) => showSuggested(person, person.short)),
+      little_to_go_on: found.little,
+      finished_like_it: found.alike.map((issue) => ({
+        key: issue.key,
+        title: issue.title,
+        tries: issue.tries,
+        logged_minutes: issue.minutes,
+        url: issueUrl(ctx, issue.key),
+      })),
+      open_like_it: found.open.map((issue) => ({
+        key: issue.key,
+        title: issue.title,
+        status: issue.status.name,
+        assignee: issue.assignee?.name ?? null,
+        url: issueUrl(ctx, issue.key),
+      })),
+      points: found.points?.points ?? null,
+      went_wrong_before: found.mistakes.map((mistake) => ({
+        issue: mistake.issue.key,
+        said: mistake.text,
+        in: mistake.from,
+      })),
       notice: userText,
     };
   },
@@ -1047,20 +1155,27 @@ const createIssues = tool({
     issues: z.array(newIssue).min(1).max(50),
     request_id: requestId,
   }),
-  output: changedIssues,
-  run: async (ctx, input) =>
-    showChanged(
-      ctx,
-      await batches.createIssues(ctx, {
-        project: input.project,
-        issues: input.issues.map(({ due, estimate_minutes, ...issue }) => ({
-          ...issue,
-          dueOn: due,
-          estimateMinutes: estimate_minutes,
-        })),
-        requestId: input.request_id,
-      }),
-    ),
+  output: z.object({
+    issues: z.array(changedIssues.shape.issues.element.extend({ branch })),
+    notice,
+  }),
+  run: async (ctx, input) => {
+    const made = await batches.createIssues(ctx, {
+      project: input.project,
+      issues: input.issues.map(({ due, estimate_minutes, ...issue }) => ({
+        ...issue,
+        dueOn: due,
+        estimateMinutes: estimate_minutes,
+      })),
+      requestId: input.request_id,
+    });
+    const { issues, notice } = showChanged(ctx, made);
+    // Worked out here, because an answer that was kept for a repeated request may not have it.
+    return {
+      issues: issues.map((issue) => ({ ...issue, branch: branchName(issue.key, issue.title) })),
+      notice,
+    };
+  },
 });
 
 const updateIssues = tool({
@@ -1321,6 +1436,7 @@ export const tools: Tool[] = [
   getProject,
   searchIssues,
   getIssue,
+  suggestAssignee,
   listSprints,
   listTime,
   getReport,

@@ -67,6 +67,9 @@ beforeAll(async () => {
        written as (
          insert into pull_request_commits (workspace_id, pull_request_id, position, sha, message, author, committed_at)
          select $1, id, 0, 'abc', 'First', 'priya-sen', now() from pull),
+       tried as (
+         insert into pull_request_tries (workspace_id, pull_request_id, commit, result, happened_at)
+         select $1, id, 'abc', 'passed', now() from pull),
        linked as (
          insert into issue_pull_requests (workspace_id, issue_id, pull_request_id)
          select $1, i.id, pull.id from pull, issues i where i.workspace_id = $1 limit 1)
@@ -119,6 +122,7 @@ const tenantTables = [
   'project_repositories',
   'pull_requests',
   'pull_request_commits',
+  'pull_request_tries',
   'issue_pull_requests',
   'github_sign_ins',
   'automation_rules',

@@ -6,7 +6,7 @@ GitHub Actions checks every pull request, and every push to `dev` and `prod`. A 
 
 ## What happens
 
-1. Types, lint, formatting, `openapi.json`, all tests, and a build of the Docker image. The search speed test only warns, because GitHub's machines vary in speed.
+1. Types, lint, formatting, `openapi.json`, all tests, and a build of the Docker image. The two speed tests, for search and suggestions, only warn, because GitHub's machines vary in speed.
 2. GitHub signs in to the server with a key that can only run [update.sh](update.sh) in that environment's folder, and gives it the commit that was tested.
 3. `update.sh` saves the database, builds, starts, and waits until the API is healthy. `setup` runs new migrations.
 4. GitHub checks the address from outside.

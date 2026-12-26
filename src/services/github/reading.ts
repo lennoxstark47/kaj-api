@@ -179,15 +179,27 @@ export function readCommits(repository: Repository, number: number) {
   });
 }
 
-const reviews = z.array(z.object({ user: somebody, state: z.string() }));
+const reviews = z.array(
+  z.object({
+    user: somebody,
+    state: z.string(),
+    commit_id: z.string().nullish(),
+    submitted_at: z.coerce.date().nullish(),
+  }),
+);
 export type Review = 'none' | 'waiting' | 'approved' | 'changes';
+/** How a commit did, and when. */
+export type Try = { commit: string; result: 'passed' | 'failed' | 'changes'; at: Date };
 
-/** What each reviewer said last. A comment alone changes nothing. */
-export async function readReview(
+/**
+ * What each reviewer said last, where a comment alone changes nothing. And every commit that someone
+ * wanted changes to, also when they approved a later one.
+ */
+export async function readReviews(
   repository: Repository,
   number: number,
   asked: boolean,
-): Promise<Review> {
+): Promise<{ review: Review; tries: Try[] }> {
   const what = 'list the reviews of a pull request';
   const all = await askForAll(repository, what, `/pulls/${number}/reviews`, {
     mostPages: 10,
@@ -199,27 +211,59 @@ export async function readReview(
       last.set(user?.login ?? '', state);
     }
   }
+  const tries = all.flatMap(({ state, commit_id: commit, submitted_at: at }) =>
+    state === 'CHANGES_REQUESTED' && commit && at
+      ? [{ commit, result: 'changes' as const, at }]
+      : [],
+  );
   const said = [...last.values()];
-  if (said.includes('CHANGES_REQUESTED')) return 'changes';
-  if (said.includes('APPROVED')) return 'approved';
-  return asked ? 'waiting' : 'none';
+  const review = said.includes('CHANGES_REQUESTED')
+    ? 'changes'
+    : said.includes('APPROVED')
+      ? 'approved'
+      : asked
+        ? 'waiting'
+        : 'none';
+  return { review, tries };
 }
 
 const checkRuns = z.object({
-  check_runs: z.array(z.object({ status: z.string(), conclusion: z.string().nullable() })),
+  check_runs: z.array(
+    z.object({
+      status: z.string(),
+      conclusion: z.string().nullable(),
+      completed_at: z.coerce.date().nullish(),
+    }),
+  ),
 });
 export type Checks = 'none' | 'running' | 'passed' | 'failed';
 const fine = ['success', 'neutral', 'skipped'];
+/** The tests found something. A run that was cancelled, often by a newer commit, says nothing. */
+const wrong = ['failure', 'timed_out', 'startup_failure'];
 
 /** One result for all checks on a commit. A failure counts at once, because waiting won't mend it. */
-export async function readChecks(repository: Repository, commit: string): Promise<Checks> {
+export async function readChecks(
+  repository: Repository,
+  commit: string,
+): Promise<{ checks: Checks; tries: Try[] }> {
+  const readAt = new Date();
   const what = 'list checks';
   const runs = await askForAll(repository, what, `/commits/${commit}/check-runs?filter=latest`, {
     mostPages: 10,
     read: (answer) => readAnswer(checkRuns, answer, what).check_runs,
   });
-  if (runs.length === 0) return 'none';
+  if (runs.length === 0) return { checks: 'none', tries: [] };
   const done = runs.filter((run) => run.status === 'completed');
-  if (done.some((run) => !fine.includes(run.conclusion ?? ''))) return 'failed';
-  return done.length < runs.length ? 'running' : 'passed';
+  const times = (some: typeof runs) => some.map((run) => +(run.completed_at ?? readAt));
+  const failed = done.filter((run) => wrong.includes(run.conclusion ?? ''));
+  if (failed.length > 0) {
+    const at = new Date(Math.min(...times(failed)));
+    return { checks: 'failed', tries: [{ commit, result: 'failed', at }] };
+  }
+  if (done.some((run) => !fine.includes(run.conclusion ?? ''))) {
+    return { checks: 'failed', tries: [] };
+  }
+  if (done.length < runs.length) return { checks: 'running', tries: [] };
+  const at = new Date(Math.max(...times(done)));
+  return { checks: 'passed', tries: [{ commit, result: 'passed', at }] };
 }

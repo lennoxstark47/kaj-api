@@ -34,6 +34,7 @@ export const contents = (world: World) =>
      union all select 'pr', md5(string_agg(g::text, '|' order by id)) from project_repositories g where workspace_id = $1
      union all select 'pu', md5(string_agg(g::text, '|' order by id)) from pull_requests g where workspace_id = $1
      union all select 'pc', md5(string_agg(g::text, '|' order by id)) from pull_request_commits g where workspace_id = $1
+     union all select 'pt', md5(string_agg(g::text, '|' order by id)) from pull_request_tries g where workspace_id = $1
      union all select 'ip', md5(string_agg(g::text, '|' order by id)) from issue_pull_requests g where workspace_id = $1
      union all select 'ar', md5(string_agg(g::text, '|' order by id)) from automation_rules g where workspace_id = $1
      union all select 'au', md5(string_agg(g::text, '|' order by id)) from automation_runs g where workspace_id = $1

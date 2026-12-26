@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Tx } from '../db/client.js';
 import { activity, issues, timeEntries, users } from '../db/schema.js';
 import type { Ctx } from './context.js';
@@ -103,4 +103,43 @@ export async function timeOnIssue(tx: Tx, ctx: Ctx, project: Project, issueId: s
       .map((row) => ({ id: row.id, name: row.name, minutes: row.seen })),
     others: sum('minutes') - sum('seen'),
   };
+}
+
+/**
+ * All the time on each of these issues and their subtasks, for someone who sees the team's time. An
+ * issue is left out when any of it is hidden from them, because a part would look like the whole.
+ */
+export async function teamMinutes(tx: Tx, ctx: Ctx, project: Project, issueIds: string[]) {
+  const minutes = new Map<string, number>();
+  if (issueIds.length === 0 || !seesTeam(ctx, project)) return minutes;
+  const rows = await tx
+    .select({
+      id: issues.id,
+      parentId: sql<
+        string | null
+      >`case when ${issues.type} = 'subtask' then ${issues.parentId} end`,
+      minutes: sql<number>`sum(${timeEntries.minutes})::int`,
+      whole: sql<boolean>`bool_and(${visibleTime(ctx, project)})`,
+    })
+    .from(timeEntries)
+    .innerJoin(issues, eq(issues.id, timeEntries.issueId))
+    .where(
+      and(
+        isNull(timeEntries.removedAt),
+        or(
+          inArray(issues.id, issueIds),
+          and(inArray(issues.parentId, issueIds), eq(issues.type, 'subtask')),
+        ),
+      ),
+    )
+    .groupBy(issues.id);
+  for (const id of issueIds) {
+    const own = rows.filter((row) => row.id === id || row.parentId === id);
+    if (own.length === 0 || own.some((row) => !row.whole)) continue;
+    minutes.set(
+      id,
+      own.reduce((total, row) => total + row.minutes, 0),
+    );
+  }
+  return minutes;
 }

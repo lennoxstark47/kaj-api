@@ -16,6 +16,7 @@ import * as projects from '../services/projects.js';
 import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
+import * as suggestions from '../services/suggestions/suggest.js';
 import * as time from '../services/time.js';
 import * as timesheets from '../services/timesheets.js';
 import * as tokens from '../services/tokens.js';
@@ -520,6 +521,31 @@ export const routes: Route[] = [
       response: c.backlog,
     },
     ({ params }, ctx) => sprints.getBacklog(ctx, params.key),
+  ),
+  // Both read, but with "post", because servers write addresses in their logs and titles don't belong there.
+  workspaceRoute(
+    'post',
+    '/projects/:key/suggestions',
+    'suggestion.view',
+    {
+      summary: 'Who could take an issue and why, and issues like it',
+      params: keyParam,
+      body: c.suggestionsBody,
+      response: c.suggestions,
+    },
+    ({ params, body }, ctx) => suggestions.suggest(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/suggestions/backlog',
+    'suggestion.view',
+    {
+      summary: 'Who could take each issue in a sprint or the backlog that nobody has',
+      params: keyParam,
+      body: c.backlogSuggestionsBody,
+      response: c.backlogSuggestions,
+    },
+    ({ params, body }, ctx) => suggestions.suggestForList(ctx, params.key, body),
   ),
   workspaceRoute(
     'get',
