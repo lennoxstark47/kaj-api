@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
-import { freePort } from '../../scripts/postgres.js';
+
+/**
+ * Two ports for each test file, for its stand-in for GitHub. They are below 32768, where no system
+ * hands out ports by itself. One that was merely free a moment ago could be taken by then, because
+ * the tests open thousands of servers for an instant.
+ */
+const ownPort = inject('firstPort') + 2 * Number(process.env.VITEST_WORKER_ID);
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -17,8 +23,8 @@ Object.assign(process.env, {
   GITHUB_CLIENT_SECRET: 'test-only-client-secret',
   GITHUB_WEBHOOK_SECRET: 'test-only-webhook-secret',
   // Nothing listens here until a test starts tests/helpers/github.ts, so none can reach GitHub.
-  GITHUB_URL: `http://127.0.0.1:${await freePort()}`,
-  GITHUB_API_URL: `http://127.0.0.1:${await freePort()}`,
+  GITHUB_URL: `http://127.0.0.1:${ownPort}`,
+  GITHUB_API_URL: `http://127.0.0.1:${ownPort + 1}`,
 });
 
 const { connect, disconnect } = await import('../../src/db/client.js');

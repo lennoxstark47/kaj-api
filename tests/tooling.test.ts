@@ -1,12 +1,14 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { promisify } from 'node:util';
 import { ESLint } from 'eslint';
 import { describe, expect, inject, it } from 'vitest';
 import { safeError } from '../src/http/log.js';
 import { openApiDocument } from '../src/http/openapi.js';
 import { routes } from '../src/http/routes.js';
+import { fakeGithub } from './helpers/github.js';
 import { nobody } from './helpers/world.js';
 
 const run = promisify(execFile);
@@ -89,6 +91,22 @@ describe('kaj workspace', () => {
     expect((await tsx(['src/cli.ts', 'workspace', 'resume', '--slug', slug])).ok).toBe(true);
     await person.get(`/w/${slug}/`).expect(200);
     expect((await tsx(create)).out).toMatch(/already used/);
+  });
+});
+
+describe("the tests' stand-in for GitHub", () => {
+  const ports = [process.env.GITHUB_URL!, process.env.GITHUB_API_URL!].map((address) =>
+    Number(new URL(address).port),
+  );
+  it('has ports that no system hands out by itself', () => {
+    expect(new Set(ports).size).toBe(2);
+    for (const port of ports) expect(port).toBeLessThan(32_768);
+  });
+  it('says at once when its port is taken', async () => {
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(ports[0], '127.0.0.1', resolve));
+    await expect(fakeGithub()).rejects.toThrow(/EADDRINUSE/);
+    await new Promise((resolve) => other.close(resolve));
   });
 });
 

@@ -41,7 +41,11 @@ export async function standInForGithub(answer: (asked: Asked) => Answer | Promis
       req.on('end', () => void reply());
     });
     const port = Number(new URL(address).port);
-    await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+    await new Promise<void>((resolve, reject) => {
+      // Without this, a port that is taken would leave every test waiting until it times out.
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', resolve);
+    });
     server.unref();
     return server;
   };
