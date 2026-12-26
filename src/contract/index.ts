@@ -181,7 +181,7 @@ export const boardQuery = z.object({
     .pipe(z.array(issueType)),
 });
 export const projectActivityQuery = z.object({
-  by: z.enum(['everyone', 'people', 'claude']).default('everyone'),
+  by: z.enum(['everyone', 'people', 'claude', 'github']).default('everyone'),
   change: z
     .enum(['any', 'created', 'status', 'details', 'comments', 'archived', 'time'])
     .default('any'),
@@ -262,6 +262,75 @@ export const updateProjectBody = z
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Send something to change');
 export const projectMemberBody = z.object({ role: projectRole });
+
+/* The board's shape: statuses, the columns that show them, and where removed issues go. */
+const boardName = z.string().trim().min(1, 'Enter a name').max(40, 'Use 40 characters or fewer');
+const cardLimit = z.int().min(1, 'Use 1 or more').max(999, 'Use 999 or fewer').nullable();
+/** A place in the statuses sent with it, so a status that doesn't exist yet can be pointed at. */
+const statusPlace = z.int().min(0);
+export const saveBoardSettingsBody = z
+  .object({
+    /** From the last read. If someone else saved first, nothing is changed. */
+    settingsVersion: z.int(),
+    /** Every status the project keeps, in board order. A new one has no id. */
+    statuses: z
+      .array(
+        z.object({
+          id: id.nullable().default(null),
+          name: boardName,
+          category: statusCategory,
+        }),
+      )
+      .min(1, 'Keep at least one status')
+      .max(20, 'Use 20 statuses or fewer'),
+    /** Every column, in board order. "statuses" are places in the list above. */
+    columns: z
+      .array(
+        z.object({
+          id: id.nullable().default(null),
+          name: boardName,
+          minCards: cardLimit.default(null),
+          maxCards: cardLimit.default(null),
+          statuses: z.array(statusPlace).max(20),
+        }),
+      )
+      .max(20, 'Use 20 columns or fewer'),
+    /** Statuses that go, and where their issues land. */
+    removed: z
+      .array(z.object({ id, moveTo: statusPlace }))
+      .max(20)
+      .default([]),
+  })
+  .refine(
+    (body) => body.statuses.some((status) => status.category === 'todo'),
+    'Keep at least one To do status',
+  )
+  .refine(
+    (body) => body.statuses.some((status) => status.category === 'done'),
+    'Keep at least one Done status',
+  );
+export const boardSettings = z.object({
+  settingsVersion: z.int(),
+  statuses: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      category: statusCategory,
+      /** Empty when the status isn't on the board. */
+      columnId: id.nullable(),
+      /** Issues in it, archived ones included. */
+      issues: z.int(),
+    }),
+  ),
+  columns: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      minCards: z.int().nullable(),
+      maxCards: z.int().nullable(),
+    }),
+  ),
+});
 export const updateWorkspaceBody = z.object({ mcpEnabled: z.boolean() });
 export const createTokenBody = z.object({
   name: z.string().trim().min(1, 'Enter a name').max(60, 'Use 60 characters or fewer'),
@@ -275,6 +344,14 @@ export const listProjectsQuery = z.object({
 
 export const newPasswordRule = newPassword;
 
+export const signInToGithubBody = z.object({
+  /** Both come back from GitHub, in the address. */
+  state: linkToken,
+  installationId: z.int().positive(),
+});
+export const confirmGithubBody = z.object({ state: linkToken, code: linkToken });
+export const chooseRepositoriesBody = z.object({ repositories: z.array(id).max(200) });
+
 // Responses
 export const me = z.object({ id, email: z.string(), name: z.string(), theme });
 export const workspaceSummary = z.object({
@@ -286,6 +363,36 @@ export const workspace = workspaceSummary.extend({
   permissions: z.array(z.string()),
   /** Whether Claude may connect. */
   mcpEnabled: z.boolean(),
+});
+/** A page on GitHub to open next. */
+export const githubAddress = z.object({ url: z.string() });
+export const github = z.object({
+  /** Whether this server has a GitHub App. Without one, nothing can be connected. */
+  available: z.boolean(),
+  accounts: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      connectedBy: z.object({ id, name: z.string() }),
+      connectedAt: when,
+      /** When Kaj last read which repositories it has. */
+      readAt: when,
+      /** Its owner paused Kaj on GitHub, so nothing is updated. */
+      paused: z.boolean(),
+      manageUrl: z.string().nullable(),
+    }),
+  ),
+  repositories: z.array(
+    z.object({
+      id,
+      accountId: id,
+      /** With its account, such as shebok-health/order-service. */
+      name: z.string(),
+      private: z.boolean(),
+      /** The keys of the projects that use it. */
+      projects: z.array(z.string()),
+    }),
+  ),
 });
 export const accessToken = z.object({
   id,
@@ -405,9 +512,49 @@ const claudeMark = z.object({
   /** Whose Claude it was. */
   by: z.string(),
 });
+const pullRequestState = z.enum(['draft', 'open', 'merged', 'closed']);
+/** Left out when there is none, and for someone who may not see pull requests. */
+const pullRequestMark = z.object({
+  /** Those that were closed without merging only count when there are no others. */
+  total: z.number().int(),
+  merged: z.number().int(),
+  /** Set when one state says it all. */
+  state: pullRequestState.nullable(),
+});
+export const pullRequest = z.object({
+  id,
+  /** With its account, such as shebok-health/order-service. */
+  repository: z.string(),
+  number: z.number().int(),
+  title: z.string(),
+  url: z.string(),
+  branch: z.string(),
+  baseBranch: z.string(),
+  /** A name on GitHub, which may not be someone in Kaj. */
+  author: z.string(),
+  state: pullRequestState,
+  review: z.enum(['none', 'waiting', 'approved', 'changes']),
+  /** All checks on its latest commit, as one result. */
+  checks: z.enum(['none', 'running', 'passed', 'failed']),
+  fromFork: z.boolean(),
+  /** False when Kaj can't read it any more, so this is how it last was. */
+  updating: z.boolean(),
+  openedAt: when,
+  updatedAt: when,
+  mergedAt: when.nullable(),
+  closedAt: when.nullable(),
+  /** Newest first. GitHub gives the first 250, and commitCount says how many there are. */
+  commits: z.array(
+    z.object({ sha: z.string(), message: z.string(), author: z.string(), at: when }),
+  ),
+  commitCount: z.number().int(),
+});
+export const linkPullRequestBody = z.object({ url: z.string().trim().min(1).max(500) });
 /** What a card needs. Short, because a board can hold hundreds. */
 export const card = z.object({
   key: z.string(),
+  /** Which status in its column holds it. A column can show more than one. */
+  statusId: id,
   type: issueType,
   title: z.string(),
   priority,
@@ -421,6 +568,7 @@ export const card = z.object({
   comments: z.number(),
   subtasks: z.object({ done: z.number(), total: z.number() }),
   claude: claudeMark.nullable(),
+  pullRequests: pullRequestMark.optional(),
 });
 /** A line in the Backlog, Issues and My issues. */
 export const issueRow = z.object({
@@ -461,7 +609,22 @@ export const board = z.object({
   hasIssues: z.boolean(),
   /** The active one. Without it, the board shows every open issue. */
   sprint: sprint.nullable(),
-  columns: z.array(status.extend({ issues: z.array(card) })),
+  columns: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      /** In order. A card names which of them it is in. */
+      statuses: z.array(status),
+      minCards: z.int().nullable(),
+      maxCards: z.int().nullable(),
+      /** What the limits are measured against: every card here, filters ignored. */
+      cards: z.int(),
+      /** In the order they sit in the column, whichever status they are in. */
+      issues: z.array(card),
+    }),
+  ),
+  /** Issues in statuses that aren't on this board. They still show in lists and search. */
+  offBoard: z.int(),
 });
 export const issue = z.object({
   id,
@@ -504,6 +667,11 @@ export const issue = z.object({
     }),
   ),
   version: z.number(),
+  /**
+   * Open ones first, at most 50. Left out for someone who may not see them, and when there are none
+   * and the project uses no repository.
+   */
+  pullRequests: z.array(pullRequest).optional(),
   archived: z.boolean(),
   createdAt: when,
   completedAt: when.nullable(),
@@ -524,6 +692,8 @@ export const issueActivity = z.object({
       comment,
       entry.extend({
         kind: z.literal('change'),
+        /** It happened on GitHub. "by" is who connected it. */
+        throughGithub: z.boolean(),
         action: z.string(),
         field: z.string().nullable(),
         oldValue: z.unknown(),
@@ -535,6 +705,8 @@ export const issueActivity = z.object({
   more: z.boolean(),
 });
 const change = entry.extend({
+  /** It happened on GitHub. "by" is who connected it. */
+  throughGithub: z.boolean(),
   /** The token it came through, to group one Claude's changes. Empty for a person's own. */
   tokenId: id.nullable(),
   action: z.string(),

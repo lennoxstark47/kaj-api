@@ -1,5 +1,5 @@
 # One nginx for both environments. Apache on the server handles HTTPS and passes both names here.
-# Run it from the production copy of the repository. See ../DEPLOY.md.
+# Run it from the development copy until production exists, then from that one. See ../DEPLOY.md.
 name: kaj-nginx
 
 services:

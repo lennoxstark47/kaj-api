@@ -33,16 +33,19 @@ export function visibleTime(ctx: Ctx, project: ProjectAccess): SQL {
 export const visibleTimeIn = (ctx: Ctx, projects: Project[]): SQL =>
   or(...projects.map((p) => and(eq(issues.projectId, p.id), visibleTime(ctx, p)))) ?? sql`false`;
 
-/** For lists of history. Leaves out changes to time and timesheets that this person may not see. */
+/** For lists of history. Leaves out changes to time, timesheets and pull requests that this person may not see. */
 export function visibleHistory(ctx: Ctx, projects: Project[]): SQL {
   const value = (name: string) =>
     sql`coalesce(${activity.newValue}->>${name}, ${activity.oldValue}->>${name})::uuid`;
   return or(
-    sql`${activity.action} not like 'time.%' and ${activity.action} not like 'timesheet.%'`,
+    sql`split_part(${activity.action}, '.', 1) not in ('time', 'timesheet', 'development')`,
     ...projects.map((project) =>
       and(
         eq(activity.projectId, project.id),
         or(
+          can(ctx, 'development.view', project)
+            ? sql`${activity.action} like 'development.%'`
+            : undefined,
           sql`${activity.action} like 'time.%' and exists (select 1 from ${timeEntries}
             where ${timeEntries.id} = ${value('entryId')} and ${visibleTime(ctx, project)})`,
           sql`${activity.action} like 'timesheet.%' and ${

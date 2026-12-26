@@ -5,6 +5,8 @@ import type { Ctx } from './context.js';
 type Change = {
   projectId?: string;
   issueId?: string;
+  /** It happened on GitHub. */
+  githubInstallationId?: string;
   action: string;
   field?: string;
   oldValue?: unknown;

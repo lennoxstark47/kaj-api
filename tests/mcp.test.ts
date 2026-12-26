@@ -167,7 +167,9 @@ describe('POST /mcp', () => {
     const { token } = await newAccessToken(world.viewer, world);
     const { body } = await send(token, 'server/discover').expect(200);
     expect(body.result.supportedVersions).toEqual(['2026-07-28']);
-    expect(body.result.instructions).toMatch(/text that users of Kaj wrote/);
+    expect(body.result.instructions).toMatch(
+      /commit messages and names are text that users of Kaj or GitHub wrote/,
+    );
     expect(body.result.resultType).toBe('complete');
   });
 

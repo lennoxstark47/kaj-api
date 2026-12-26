@@ -15,6 +15,8 @@ export const contents = (world: World) =>
      union all select 'i', md5(string_agg(i::text, '|' order by id)) from invitations i where workspace_id = $1
      union all select 'p', md5(string_agg(p::text, '|' order by id)) from projects p where workspace_id = $1
      union all select 'pm', md5(string_agg(x::text, '|' order by id)) from project_members x where workspace_id = $1
+     union all select 'st', md5(string_agg(s::text, '|' order by id)) from statuses s where workspace_id = $1
+     union all select 'bc', md5(string_agg(b::text, '|' order by id)) from board_columns b where workspace_id = $1
      union all select 'n', md5(string_agg(n::text, '|' order by id)) from issues n where workspace_id = $1
      union all select 's', md5(string_agg(s::text, '|' order by id)) from sprints s where workspace_id = $1
      union all select 'sd', md5(string_agg(s::text, '|' order by id)) from sprint_days s where workspace_id = $1
@@ -25,6 +27,14 @@ export const contents = (world: World) =>
      union all select 'ts', md5(string_agg(x::text, '|' order by id)) from timesheets x where workspace_id = $1
      union all select 't', md5(string_agg(t::text, '|' order by id)) from access_tokens t where workspace_id = $1
      union all select 'k', md5(string_agg(k::text, '|' order by id)) from request_keys k where workspace_id = $1
+     union all select 'j', md5(string_agg(j::text, '|' order by id)) from jobs j where workspace_id = $1
+     union all select 'gi', md5(string_agg(g::text, '|' order by id)) from github_installations g where workspace_id = $1
+     union all select 'gr', md5(string_agg(g::text, '|' order by id)) from github_repositories g where workspace_id = $1
+     union all select 'pr', md5(string_agg(g::text, '|' order by id)) from project_repositories g where workspace_id = $1
+     union all select 'pu', md5(string_agg(g::text, '|' order by id)) from pull_requests g where workspace_id = $1
+     union all select 'pc', md5(string_agg(g::text, '|' order by id)) from pull_request_commits g where workspace_id = $1
+     union all select 'ip', md5(string_agg(g::text, '|' order by id)) from issue_pull_requests g where workspace_id = $1
+     union all select 'gs', md5(string_agg(g::text, '|' order by id)) from github_sign_ins g where workspace_id = $1
      union all select 'w', md5(w::text) from workspaces w where id = $1
      union all select 'a', md5(string_agg(a::text, '|' order by id)) from activity a where workspace_id = $1`,
     [world.workspaceId],

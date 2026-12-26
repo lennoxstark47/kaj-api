@@ -4,8 +4,15 @@ import { connect, disconnect } from './db/client.js';
 import { assertPoliciesApply } from './db/safety.js';
 import { createApp } from './http/app.js';
 import { log, safeError } from './http/log.js';
+import { everyHour } from './services/hourly.js';
+import { forgetOldMessages } from './services/github/receive.js';
+import { askForMissedMessages } from './services/github/missed.js';
+import { readOldAgain } from './services/github/pull-requests.js';
+import { githubSettings } from './services/github/settings.js';
+import { jobKinds } from './services/job-kinds.js';
+import { removeFinishedJobs, startWorker } from './services/jobs.js';
 import { canSendMail } from './services/mail.js';
-import { keepDaysFilled } from './services/sprint-days.js';
+import { fillAllDays } from './services/sprint-days.js';
 
 export async function startServer() {
   const pool = connect(config().DATABASE_URL);
@@ -14,8 +21,20 @@ export async function startServer() {
     log.warn('SMTP_URL is not set: people who forget their password cannot reset it.');
   }
   const app = createApp();
-  const stopFilling = keepDaysFilled((error) =>
-    log.error(safeError(error), 'could not save the daily sprint figures'),
+  const failed = (what: string) => (error: unknown) => log.error(safeError(error), what);
+  const stopHourly = [
+    everyHour(fillAllDays, failed('could not save the daily sprint figures')),
+    everyHour(removeFinishedJobs, failed('could not remove finished jobs')),
+  ];
+  if (githubSettings()) {
+    stopHourly.push(
+      everyHour(forgetOldMessages, failed('could not forget old GitHub messages')),
+      everyHour(askForMissedMessages, failed('could not ask GitHub for missed messages')),
+      everyHour(readOldAgain, failed('could not plan to read GitHub again')),
+    );
+  }
+  const stopWorker = startWorker(jobKinds, (error, job) =>
+    log.error({ ...safeError(error), job }, 'a job went wrong'),
   );
   return new Promise<{ close: () => Promise<void> }>((resolve, reject) => {
     const server = app.listen(config().PORT, (error?: Error) => {
@@ -23,8 +42,8 @@ export async function startServer() {
       log.info({ port: config().PORT }, 'Kaj API is ready');
       resolve({
         close: async () => {
-          stopFilling();
-          await new Promise((done) => server.close(done));
+          for (const stop of stopHourly) stop();
+          await Promise.all([new Promise((done) => server.close(done)), stopWorker()]);
           await disconnect();
         },
       });

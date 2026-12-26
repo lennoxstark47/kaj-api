@@ -1,7 +1,7 @@
 #!/bin/sh
 # Writes the settings, with new random secrets. Prints none of them, and never replaces a file.
 #   ./make-env.sh prod           in the production copy
-#   ./make-env.sh nginx          in the production copy
+#   ./make-env.sh nginx          in the development copy. Production takes over the file later
 #   ./make-env.sh dev            in the development copy
 set -eu
 cd "$(dirname "$0")"
@@ -51,6 +51,14 @@ KAJ_SECRET=$(secret)
 # Replace special characters in the user name and password with their % codes.
 SMTP_URL=
 MAIL_FROM=
+
+# Pull requests from GitHub. All six or none. Steps: GITHUB-APP.md
+GITHUB_APP_ID=
+GITHUB_APP_SLUG=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_PRIVATE_KEY=
+GITHUB_WEBHOOK_SECRET=
 
 END
 if [ "$what" = prod ]; then

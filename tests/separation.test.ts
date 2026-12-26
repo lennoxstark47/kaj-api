@@ -27,6 +27,42 @@ beforeAll(async () => {
        values ($1, $2, $3, '2026-12-14', 'submitted')`,
       [world.workspaceId, world.projectId, world.manager.id],
     );
+    // Finished, so that the worker in tests/jobs.test.ts leaves it alone.
+    await asOwner(
+      `insert into jobs (workspace_id, kind, payload, finished_at) values ($1, 'test.none', '{}', now())`,
+      [world.workspaceId],
+    );
+    await asOwner(
+      `with account as (
+         insert into github_installations (workspace_id, installation_id, account_name, account_type, connected_by)
+         values ($1, $2, 'shebok-health', 'Organization', $3) returning id),
+       repository as (
+         insert into github_repositories (workspace_id, github_installation_id, github_id, name, private)
+         select $1, id, 77, 'shebok-health/web-shop', true from account returning id),
+       going as (
+         insert into github_sign_ins (workspace_id, user_id, state_hash, session_hash, expires_at)
+         values ($1, $3, $4, 'x', now())),
+       pull as (
+         insert into pull_requests (workspace_id, repository_id, number, title, branch, base_branch, author,
+           state, review, checks, from_fork, head_commit, commit_count, opened_at, github_updated_at, read_at, checks_read_at)
+         select $1, id, 1, 'MED-1', 'x', 'main', 'priya-sen', 'open', 'none', 'none', false, 'abc', 1, now(), now(), now(), now()
+         from repository returning id),
+       written as (
+         insert into pull_request_commits (workspace_id, pull_request_id, position, sha, message, author, committed_at)
+         select $1, id, 0, 'abc', 'First', 'priya-sen', now() from pull),
+       linked as (
+         insert into issue_pull_requests (workspace_id, issue_id, pull_request_id)
+         select $1, i.id, pull.id from pull, issues i where i.workspace_id = $1 limit 1)
+       insert into project_repositories (workspace_id, project_id, repository_id)
+       select $1, $5, id from repository`,
+      [
+        world.workspaceId,
+        world === a ? 9_000_000_001 : 9_000_000_002,
+        world.admin.id,
+        world.slug,
+        world.projectId,
+      ],
+    );
     const token = await newAccessToken(world.manager, world);
     await asOwner(
       `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
@@ -46,6 +82,7 @@ const tenantTables = [
   'invitations',
   'projects',
   'project_members',
+  'board_columns',
   'statuses',
   'labels',
   'issues',
@@ -58,6 +95,14 @@ const tenantTables = [
   'sprint_days',
   'time_entries',
   'timesheets',
+  'jobs',
+  'github_installations',
+  'github_repositories',
+  'project_repositories',
+  'pull_requests',
+  'pull_request_commits',
+  'issue_pull_requests',
+  'github_sign_ins',
 ];
 
 /** The database's own message. Drizzle wraps it. */
@@ -167,9 +212,20 @@ describe('row-level security', () => {
     expect(await failure(link)).toContain(rule);
   });
 
+  it("refuses a project that uses another workspace's repository", async () => {
+    const link = asOwner(
+      `insert into project_repositories (workspace_id, project_id, repository_id)
+       select $1, $2, id from github_repositories where workspace_id = $3`,
+      [a.workspaceId, a.projectId, b.workspaceId],
+    );
+    expect(await failure(link)).toMatch(/project_repositories_link/);
+  });
+
   it.each([
     ['read sessions', sql`select * from sessions`],
     ['read reset links', sql`select * from password_resets`],
+    ['read GitHub message numbers', sql`select * from github_deliveries`],
+    ['read who installed the app', sql`select * from github_new_installations`],
     ['read token hashes', sql`select token_hash from access_tokens`],
     ['read password hashes', sql`select password_hash from users`],
     ['rewrite history', sql`update activity set action = 'x'`],
@@ -180,6 +236,8 @@ describe('row-level security', () => {
     ['erase daily figures', sql`delete from sprint_days`],
     ['erase time', sql`delete from time_entries`],
     ['erase a timesheet', sql`delete from timesheets`],
+    ['erase a job', sql`delete from jobs`],
+    ['change what a job is about', sql`update jobs set payload = '{}'`],
     ['turn the policies off', sql`alter table projects disable row level security`],
   ])("the app's user can't %s", async (_what, query) => {
     expect(await failure(database().execute(query))).toMatch(/permission denied|must be owner/);

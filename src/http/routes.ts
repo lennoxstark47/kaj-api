@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
 import * as auth from '../services/auth.js';
+import * as boardSettings from '../services/board-settings.js';
 import * as changes from '../services/changes.js';
 import * as comments from '../services/comments.js';
+import * as github from '../services/github/connect.js';
+import * as linking from '../services/github/linking.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
@@ -18,6 +21,7 @@ import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.j
 
 const keyParam = z.object({ key: z.string() });
 const idParam = z.object({ id: z.uuid() });
+const linkParams = z.object({ key: z.string(), id: z.uuid() });
 const keyAndIdParams = z.object({ key: z.string(), id: z.uuid() });
 
 const weekParams = z.object({ key: z.string(), week: c.monday });
@@ -224,6 +228,62 @@ export const routes: Route[] = [
     ({ params }, ctx) => people.withdrawInvitation(ctx, params.id),
   ),
 
+  // GitHub
+  workspaceRoute(
+    'get',
+    '/github',
+    'workspace.integrations',
+    { summary: 'List GitHub accounts, their repositories and who uses them', response: c.github },
+    (_call, ctx) => github.getGithub(ctx),
+  ),
+  workspaceRoute(
+    'post',
+    '/github/connect',
+    'workspace.integrations',
+    { summary: 'Start connecting: where to choose repositories', response: c.githubAddress },
+    ({ cookie }, ctx) => github.startConnecting(ctx, cookie.token!),
+  ),
+  workspaceRoute(
+    'post',
+    '/github/sign-in',
+    'workspace.integrations',
+    {
+      summary: 'After choosing repositories: where to sign in at GitHub',
+      body: c.signInToGithubBody,
+      response: c.githubAddress,
+    },
+    ({ body, cookie }, ctx) => github.startSigningIn(ctx, cookie.token!, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/github/confirm',
+    'workspace.integrations',
+    {
+      summary: 'After signing in at GitHub: finish connecting',
+      body: c.confirmGithubBody,
+      response: c.github,
+    },
+    ({ body, cookie }, ctx) => github.finishConnecting(ctx, cookie.token!, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/github/:id',
+    'workspace.integrations',
+    { summary: 'Disconnect a GitHub account, and uninstall Kaj there', params: idParam },
+    ({ params }, ctx) => github.disconnect(ctx, params.id),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/repositories',
+    'workspace.integrations',
+    {
+      summary: 'Choose which repositories a project uses',
+      params: keyParam,
+      body: c.chooseRepositoriesBody,
+    },
+    ({ params, body }, ctx) => github.chooseRepositories(ctx, params.key, body),
+  ),
+
   // Projects
   workspaceRoute(
     'get',
@@ -266,6 +326,30 @@ export const routes: Route[] = [
       response: c.project,
     },
     ({ params, body }, ctx) => projects.updateProject(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/board-settings',
+    'project.settings',
+    {
+      summary: 'The statuses and columns of a project’s board, with the issues in each status',
+      params: keyParam,
+      response: c.boardSettings,
+    },
+    ({ params }, ctx) => boardSettings.getBoardSettings(ctx, params.key),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/board-settings',
+    'project.settings',
+    {
+      summary:
+        'Save statuses and columns together. 409 if someone else saved while you were working',
+      params: keyParam,
+      body: c.saveBoardSettingsBody,
+      response: c.boardSettings,
+    },
+    ({ params, body }, ctx) => boardSettings.saveBoardSettings(ctx, params.key, body),
   ),
   workspaceRoute(
     'get',
@@ -517,6 +601,28 @@ export const routes: Route[] = [
     'comment.create',
     { summary: 'Delete your own comment', params: idParam },
     ({ params }, ctx) => comments.deleteComment(ctx, params.id),
+  ),
+
+  // Pull requests
+  workspaceRoute(
+    'post',
+    '/issues/:key/pull-requests',
+    'issue.write',
+    {
+      summary: 'Link a pull request to an issue by its address on GitHub',
+      params: keyParam,
+      body: c.linkPullRequestBody,
+      response: c.issue,
+      status: 201,
+    },
+    ({ params, body }, ctx) => linking.linkPullRequest(ctx, params.key, body.url),
+  ),
+  workspaceRoute(
+    'delete',
+    '/issues/:key/pull-requests/:id',
+    'issue.write',
+    { summary: 'Unlink a pull request. Its key does not bring it back', params: linkParams },
+    ({ params }, ctx) => linking.unlinkPullRequest(ctx, params.key, params.id),
   ),
 
   // Time

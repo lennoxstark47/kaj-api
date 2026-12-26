@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
+import { freePort } from '../../scripts/postgres.js';
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -9,6 +10,15 @@ Object.assign(process.env, {
   LOG_LEVEL: 'silent',
   SMTP_URL: '',
   MAIL_FROM: '',
+  GITHUB_APP_ID: '4242',
+  GITHUB_APP_SLUG: 'kaj-test',
+  GITHUB_PRIVATE_KEY: Buffer.from(inject('githubKey')).toString('base64'),
+  GITHUB_CLIENT_ID: 'Iv1.test',
+  GITHUB_CLIENT_SECRET: 'test-only-client-secret',
+  GITHUB_WEBHOOK_SECRET: 'test-only-webhook-secret',
+  // Nothing listens here until a test starts tests/helpers/github.ts, so none can reach GitHub.
+  GITHUB_URL: `http://127.0.0.1:${await freePort()}`,
+  GITHUB_API_URL: `http://127.0.0.1:${await freePort()}`,
 });
 
 const { connect, disconnect } = await import('../../src/db/client.js');

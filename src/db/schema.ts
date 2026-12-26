@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -179,6 +180,8 @@ export const projects = pgTable(
     archivedAt: at('archived_at'),
     timeSharedFrom: at('time_shared_from'),
     timesheetApproval: boolean('timesheet_approval').notNull().default(false),
+    /** Raised whenever the board or the workflow is saved, so two people can't save over each other. */
+    settingsVersion: integer('settings_version').notNull().default(1),
   },
   (t) => [
     unique('projects_workspace_key').on(t.workspaceId, t.key),
@@ -221,6 +224,38 @@ export const projectMembers = pgTable(
   ],
 );
 
+/** A place on the board. It holds one or more statuses, or none while it is being filled. */
+export const boardColumns = pgTable(
+  'board_columns',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    position: integer('position').notNull(),
+    minCards: integer('min_cards'),
+    maxCards: integer('max_cards'),
+  },
+  (t) => [
+    unique('board_columns_workspace_id').on(t.workspaceId, t.id),
+    // A status's column must be in the same project, so the link includes project_id.
+    unique('board_columns_project_id').on(t.projectId, t.id),
+    index('board_columns_project').on(t.projectId, t.position),
+    foreignKey({
+      name: 'board_columns_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    inWorkspace(),
+    check(
+      'board_columns_limits',
+      sql`(min_cards is null or min_cards > 0) and (max_cards is null or max_cards > 0)
+        and (min_cards is null or max_cards is null or min_cards <= max_cards)`,
+    ),
+  ],
+);
+
 export const statuses = pgTable(
   'statuses',
   {
@@ -231,14 +266,23 @@ export const statuses = pgTable(
     name: text('name').notNull(),
     category: text('category', { enum: ['todo', 'active', 'done'] }).notNull(),
     position: integer('position').notNull(),
+    /** Empty when the status isn't on the board. Its issues then show only in lists and search. */
+    columnId: uuid('column_id'),
   },
   (t) => [
     unique('statuses_workspace_id').on(t.workspaceId, t.id),
+    // Claude finds a status by its name, so two can't differ only in their capitals.
+    uniqueIndex('statuses_project_name').on(t.projectId, sql`lower(${t.name})`),
     index('statuses_project').on(t.projectId, t.position),
     foreignKey({
       name: 'statuses_project_link',
       columns: [t.workspaceId, t.projectId],
       foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'statuses_column',
+      columns: [t.projectId, t.columnId],
+      foreignColumns: [boardColumns.projectId, boardColumns.id],
     }),
     inWorkspace(),
     check('statuses_category', sql`category in ('todo', 'active', 'done')`),
@@ -631,6 +675,8 @@ export const activity = pgTable(
     actorId: uuid('actor_id').notNull(),
     /** Set when the change came through Claude. */
     accessTokenId: uuid('access_token_id'),
+    /** Set when it happened on GitHub. The person is then the one who connected the account. */
+    githubInstallationId: uuid('github_installation_id'),
     requestId: uuid('request_id').notNull(),
     action: text('action').notNull(),
     field: text('field'),
@@ -656,6 +702,11 @@ export const activity = pgTable(
       foreignColumns: [memberships.workspaceId, memberships.userId],
     }),
     foreignKey({
+      name: 'activity_github',
+      columns: [t.workspaceId, t.githubInstallationId],
+      foreignColumns: [githubInstallations.workspaceId, githubInstallations.id],
+    }),
+    foreignKey({
       name: 'activity_token',
       columns: [t.workspaceId, t.accessTokenId],
       foreignColumns: [accessTokens.workspaceId, accessTokens.id],
@@ -663,3 +714,267 @@ export const activity = pgTable(
     inWorkspace(),
   ],
 );
+
+/**
+ * Work that happens after a request. A job is saved with the change that needs it, so neither exists
+ * without the other. It holds ids only, never titles or text.
+ */
+export const jobs = pgTable(
+  'jobs',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    kind: text('kind').notNull(),
+    payload: jsonb('payload').$type<Record<string, string | number>>().notNull(),
+    /** Not before this. Later after each error. */
+    runAt: at('run_at').notNull().defaultNow(),
+    /** A worker has it until then. If the server stops, it is free again after that. */
+    takenUntil: at('taken_until'),
+    attempts: integer('attempts').notNull().default(0),
+    finishedAt: at('finished_at'),
+    /** Given up. It stays here, to be counted. */
+    failedAt: at('failed_at'),
+  },
+  (t) => [
+    index('jobs_waiting')
+      .on(t.runAt)
+      .where(sql`finished_at is null and failed_at is null`),
+    inWorkspace(),
+    check('jobs_one_ending', sql`finished_at is null or failed_at is null`),
+  ],
+);
+
+/** GitHub's own numbers are larger than an integer. */
+const githubId = (name: string) => bigint(name, { mode: 'number' });
+
+/** A GitHub account that a workspace connected. One installation belongs to one workspace. */
+export const githubInstallations = pgTable(
+  'github_installations',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    installationId: githubId('installation_id').notNull().unique(),
+    accountName: text('account_name').notNull(),
+    /** User, Organization or Enterprise, as GitHub calls them. Its settings page depends on it. */
+    accountType: text('account_type').notNull(),
+    connectedBy: uuid('connected_by').notNull(),
+    /** When Kaj last asked GitHub about it. An answer that was asked for earlier is out of date. */
+    readAt: at('read_at').notNull().defaultNow(),
+    /** Paused by its owner on GitHub. */
+    suspendedAt: at('suspended_at'),
+    /** Disconnected here, or uninstalled on GitHub. */
+    removedAt: at('removed_at'),
+  },
+  (t) => [
+    unique('github_installations_workspace_id').on(t.workspaceId, t.id),
+    foreignKey({
+      name: 'github_installations_connected_by',
+      columns: [t.workspaceId, t.connectedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+  ],
+);
+
+export const githubRepositories = pgTable(
+  'github_repositories',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    githubInstallationId: uuid('github_installation_id').notNull(),
+    githubId: githubId('github_id').notNull(),
+    /** With its account, such as shebok-health/order-service. */
+    name: text('name').notNull(),
+    private: boolean('private').notNull(),
+    /** When its open pull requests were last read. Empty when they must be read again. */
+    readAt: at('read_at'),
+    /** Kaj can't read it any more. */
+    removedAt: at('removed_at'),
+  },
+  (t) => [
+    unique('github_repositories_workspace_id').on(t.workspaceId, t.id),
+    unique('github_repositories_github_id').on(t.workspaceId, t.githubId),
+    index('github_repositories_installation').on(t.githubInstallationId),
+    foreignKey({
+      name: 'github_repositories_installation_link',
+      columns: [t.workspaceId, t.githubInstallationId],
+      foreignColumns: [githubInstallations.workspaceId, githubInstallations.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** Which repositories a project uses. One repository can serve several projects. */
+export const projectRepositories = pgTable(
+  'project_repositories',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    repositoryId: uuid('repository_id').notNull(),
+  },
+  (t) => [
+    unique('project_repositories_project_repository').on(t.projectId, t.repositoryId),
+    index('project_repositories_repository').on(t.repositoryId),
+    foreignKey({
+      name: 'project_repositories_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'project_repositories_link',
+      columns: [t.workspaceId, t.repositoryId],
+      foreignColumns: [githubRepositories.workspaceId, githubRepositories.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** How a pull request was when Kaj last read it. Its description is only searched for keys, and not kept. */
+export const pullRequests = pgTable(
+  'pull_requests',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    repositoryId: uuid('repository_id').notNull(),
+    number: integer('number').notNull(),
+    title: text('title').notNull(),
+    branch: text('branch').notNull(),
+    baseBranch: text('base_branch').notNull(),
+    author: text('author').notNull(),
+    state: text('state', { enum: ['draft', 'open', 'merged', 'closed'] }).notNull(),
+    review: text('review', { enum: ['none', 'waiting', 'approved', 'changes'] }).notNull(),
+    checks: text('checks', { enum: ['none', 'running', 'passed', 'failed'] }).notNull(),
+    fromFork: boolean('from_fork').notNull(),
+    headCommit: text('head_commit').notNull(),
+    /** Can be more than the commits that are kept. GitHub gives at most 250. */
+    commitCount: integer('commit_count').notNull(),
+    openedAt: at('opened_at').notNull(),
+    mergedAt: at('merged_at'),
+    closedAt: at('closed_at'),
+    githubUpdatedAt: at('github_updated_at').notNull(),
+    /** From before GitHub was asked. An answer that was asked for earlier is out of date. */
+    readAt: at('read_at').notNull(),
+    checksReadAt: at('checks_read_at').notNull(),
+  },
+  (t) => [
+    unique('pull_requests_workspace_id').on(t.workspaceId, t.id),
+    unique('pull_requests_number').on(t.repositoryId, t.number),
+    index('pull_requests_commit').on(t.repositoryId, t.headCommit),
+    foreignKey({
+      name: 'pull_requests_repository',
+      columns: [t.workspaceId, t.repositoryId],
+      foreignColumns: [githubRepositories.workspaceId, githubRepositories.id],
+    }),
+    inWorkspace(),
+    check('pull_requests_state', sql`state in ('draft', 'open', 'merged', 'closed')`),
+    check('pull_requests_review', sql`review in ('none', 'waiting', 'approved', 'changes')`),
+    check('pull_requests_checks', sql`checks in ('none', 'running', 'passed', 'failed')`),
+  ],
+);
+
+export const pullRequestCommits = pgTable(
+  'pull_request_commits',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    /** Oldest first, as GitHub gives them. */
+    position: integer('position').notNull(),
+    sha: text('sha').notNull(),
+    /** The first line only. */
+    message: text('message').notNull(),
+    author: text('author').notNull(),
+    committedAt: at('committed_at').notNull(),
+  },
+  (t) => [
+    unique('pull_request_commits_position').on(t.pullRequestId, t.position),
+    foreignKey({
+      name: 'pull_request_commits_link',
+      columns: [t.workspaceId, t.pullRequestId],
+      foreignColumns: [pullRequests.workspaceId, pullRequests.id],
+    }),
+    inWorkspace(),
+  ],
+);
+
+/** Neither mark means that the issue's key was found in the pull request. */
+export const issuePullRequests = pgTable(
+  'issue_pull_requests',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    /** Stays, whatever the pull request says. */
+    addedByHand: boolean('added_by_hand').notNull().default(false),
+    /** Hidden, and kept so that the key doesn't bring it back. */
+    removedByHand: boolean('removed_by_hand').notNull().default(false),
+  },
+  (t) => [
+    unique('issue_pull_requests_pair').on(t.issueId, t.pullRequestId),
+    index('issue_pull_requests_pull_request').on(t.pullRequestId),
+    foreignKey({
+      name: 'issue_pull_requests_issue',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    foreignKey({
+      name: 'issue_pull_requests_link',
+      columns: [t.workspaceId, t.pullRequestId],
+      foreignColumns: [pullRequests.workspaceId, pullRequests.id],
+    }),
+    inWorkspace(),
+    check('issue_pull_requests_marks', sql`not (added_by_hand and removed_by_hand)`),
+  ],
+);
+
+/** An admin who is on GitHub right now, connecting an account. Each row works once. */
+export const githubSignIns = pgTable(
+  'github_sign_ins',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    userId: uuid('user_id').notNull(),
+    /** The "state" that GitHub gives back. */
+    stateHash: text('state_hash').notNull().unique(),
+    /** The browser that started it. */
+    sessionHash: text('session_hash').notNull(),
+    /** Empty while they choose repositories, and set while they sign in to prove who they are. */
+    installationId: githubId('installation_id'),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'github_sign_ins_person',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+  ],
+);
+
+// The workspace of these two isn't known yet when a message arrives. Like sessions, the app reaches
+// them only through functions.
+
+/** Messages that were received, so that one sent twice does nothing. Kept for 7 days. */
+export const githubDeliveries = pgTable('github_deliveries', {
+  id: uuid('id').primaryKey(),
+  createdAt: createdAt(),
+}).enableRLS();
+
+/** Who installed the app, according to GitHub's signed message. Kept for a day, to connect with. */
+export const githubNewInstallations = pgTable('github_new_installations', {
+  installationId: githubId('installation_id').primaryKey(),
+  createdAt: createdAt(),
+  accountName: text('account_name').notNull(),
+  installedBy: githubId('installed_by').notNull(),
+}).enableRLS();

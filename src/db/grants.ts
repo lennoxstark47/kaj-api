@@ -10,6 +10,7 @@ const tablePrivileges: Record<string, string> = {
   password_resets: '', // only through functions
   projects: 'select, insert, update',
   project_members: 'select, insert, update, delete',
+  board_columns: 'select, insert, update, delete',
   statuses: 'select, insert, update, delete',
   labels: 'select, insert',
   sprints: 'select, insert, update',
@@ -23,6 +24,19 @@ const tablePrivileges: Record<string, string> = {
     'select (id, created_at, workspace_id, user_id, name, client_label, scopes, last_used_at, expires_at, revoked_at), insert, update (revoked_at)',
   request_keys: 'select, insert, delete',
   activity: 'select, insert',
+  jobs: 'select, insert, update (run_at, taken_until, attempts, finished_at, failed_at)',
+  github_installations:
+    'select, insert, update (account_name, account_type, read_at, suspended_at, removed_at)',
+  github_repositories:
+    'select, insert, update (github_installation_id, name, private, read_at, removed_at)',
+  project_repositories: 'select, insert, delete',
+  pull_requests:
+    'select, insert, update (title, branch, base_branch, author, state, review, checks, from_fork, head_commit, commit_count, merged_at, closed_at, github_updated_at, read_at, checks_read_at)',
+  pull_request_commits: 'select, insert, delete',
+  issue_pull_requests: 'select, insert, update (added_by_hand, removed_by_hand), delete',
+  github_sign_ins: 'select, insert, delete',
+  github_deliveries: '', // only through functions
+  github_new_installations: '', // only through functions
 };
 
 export async function grantToApp(owner: pg.Client, appUser: string) {

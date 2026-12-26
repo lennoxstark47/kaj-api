@@ -4,6 +4,7 @@ import type { createProjectBody, updateProjectBody } from '../contract/index.js'
 import { withWorkspace, type Tx } from '../db/client.js';
 import {
   activity,
+  boardColumns,
   issues,
   labels,
   projectMembers,
@@ -157,8 +158,8 @@ export async function listProjects(ctx: Ctx, options: { archived: boolean }) {
             'throughClaude', a.access_token_id is not null)
           from activity a join users u on u.id = a.actor_id
           where a.workspace_id = ${projects.workspaceId} and a.project_id = ${projects.id}
-            -- Not everyone may know that someone logged time.
-            and a.action not like 'time.%' and a.action not like 'timesheet.%'
+            -- Not everyone may know about time or pull requests.
+            and split_part(a.action, '.', 1) not in ('time', 'timesheet', 'development')
           order by a.created_at desc limit 1)`,
       })
       .from(projects)
@@ -237,11 +238,25 @@ export async function createProject(
         .values(
           managers.map((id) => ({ workspaceId, projectId, userId: id, role: 'manager' as const })),
         );
+      // One column for each status to begin with, so the board looks like Kaj always has.
+      const columns = await tx
+        .insert(boardColumns)
+        .values(
+          defaultStatuses.map((status, position) => ({
+            workspaceId,
+            projectId,
+            name: status.name,
+            position,
+          })),
+        )
+        .returning({ id: boardColumns.id, position: boardColumns.position });
+      const columnAt = new Map(columns.map((column) => [column.position, column.id]));
       await tx.insert(statuses).values(
         defaultStatuses.map((status, position) => ({
           workspaceId,
           projectId,
           position,
+          columnId: columnAt.get(position)!,
           ...status,
         })),
       );

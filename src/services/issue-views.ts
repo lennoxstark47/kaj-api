@@ -5,6 +5,7 @@ import type { issueActivityQuery, IssueType } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
 import {
   activity,
+  boardColumns,
   comments,
   issueLabels,
   issues,
@@ -15,6 +16,7 @@ import {
 } from '../db/schema.js';
 import type { Ctx } from './context.js';
 import { notFound } from './errors.js';
+import { pullsOnCards, pullsOnIssue } from './github/pull-views.js';
 import { permissionsInProject } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
 import { summarise } from './sprint-views.js';
@@ -120,10 +122,16 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     })
     .from(activity)
     .innerJoin(users, eq(users.id, activity.actorId))
-    // Not everyone may know that someone logged time.
-    .where(and(eq(activity.issueId, issueId), sql`${activity.action} not like 'time.%'`))
+    // Not everyone may know about time or pull requests, and neither changes the issue itself.
+    .where(
+      and(
+        eq(activity.issueId, issueId),
+        sql`split_part(${activity.action}, '.', 1) not in ('time', 'development')`,
+      ),
+    )
     .orderBy(desc(activity.createdAt))
     .limit(1);
+  const pullRequests = await pullsOnIssue(tx, ctx, project, issueId);
   return {
     id: issue.id,
     key: keyOf(issue.number),
@@ -147,6 +155,7 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
       ...child,
       claude: showMark(claude),
     })),
+    ...(pullRequests ? { pullRequests } : {}),
     version: issue.version,
     archived: issue.archivedAt !== null,
     createdAt: issue.createdAt.toISOString(),
@@ -169,6 +178,8 @@ export async function getIssue(ctx: Ctx, key: string) {
 
 /** Without a sprint, finished issues leave the board after this long. */
 const doneFor = sql.raw(`interval '14 days'`);
+/** What a card limit counts, whatever the board is filtered by. */
+const cardTypes: IssueType[] = ['story', 'task', 'bug'];
 
 export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
   return withWorkspace(ctx, async (tx) => {
@@ -188,12 +199,23 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
     const subtasks = sql`issues c join statuses s on s.id = c.status_id
       where c.parent_id = ${issues.id} and c.type = 'subtask' and c.archived_at is null`;
     const columns = await tx
-      .select(status)
+      .select({
+        id: boardColumns.id,
+        name: boardColumns.name,
+        minCards: boardColumns.minCards,
+        maxCards: boardColumns.maxCards,
+      })
+      .from(boardColumns)
+      .where(eq(boardColumns.projectId, project.id))
+      .orderBy(asc(boardColumns.position), asc(boardColumns.id));
+    const columnStatuses = await tx
+      .select({ ...status, columnId: statuses.columnId })
       .from(statuses)
       .where(eq(statuses.projectId, project.id))
-      .orderBy(asc(statuses.position));
+      .orderBy(asc(statuses.position), asc(statuses.id));
     const rows = await tx
       .select({
+        id: issues.id,
         statusId: issues.statusId,
         number: issues.number,
         type: issues.type,
@@ -220,22 +242,50 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       .orderBy(asc(issues.rank));
     const hasIssues = rows.length > 0 || (await tx.$count(issues, here)) > 0;
 
-    const cards = rows.map(({ statusId, number, parent, claude, ...card }) => ({
-      statusId,
-      card: {
-        ...card,
-        claude: showMark(claude),
-        key: `${project.key}-${number}`,
-        parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
-      },
+    const pulls = await pullsOnCards(
+      tx,
+      ctx,
+      project,
+      rows.map((row) => row.id),
+    );
+
+    const cards = rows.map(({ id, number, parent, claude, ...card }) => ({
+      ...card,
+      claude: showMark(claude),
+      key: `${project.key}-${number}`,
+      parent: parent && { key: `${project.key}-${parent.number}`, title: parent.title },
+      ...(pulls.has(id) ? { pullRequests: pulls.get(id)! } : {}),
     }));
+    // A limit is about the column itself, so this count ignores the type filter, epics and subtasks.
+    // "shown" asks a subtask for its parent's sprint, so both counts join parents as well.
+    const counted = await tx
+      .select({ statusId: issues.statusId, cards: sql<number>`count(*)::int` })
+      .from(issues)
+      .innerJoin(statuses, eq(statuses.id, issues.statusId))
+      .leftJoin(parents, eq(parents.id, issues.parentId))
+      .where(and(here, sql`${issues.type} in ${cardTypes}`, shown))
+      .groupBy(issues.statusId);
+    const cardsIn = new Map(counted.map((row) => [row.statusId, row.cards]));
+    const [away] = await tx
+      .select({ issues: sql<number>`count(*)::int` })
+      .from(issues)
+      .innerJoin(statuses, eq(statuses.id, issues.statusId))
+      .leftJoin(parents, eq(parents.id, issues.parentId))
+      .where(and(here, sql`${issues.type} in ${cardTypes}`, shown, isNull(statuses.columnId)));
     return {
       hasIssues,
       sprint: sprint ?? null,
-      columns: columns.map((column) => ({
-        ...column,
-        issues: cards.filter((row) => row.statusId === column.id).map((row) => row.card),
-      })),
+      columns: columns.map((column) => {
+        const mine = columnStatuses.filter((item) => item.columnId === column.id);
+        const inColumn = new Set(mine.map((item) => item.id));
+        return {
+          ...column,
+          statuses: mine.map((item) => ({ id: item.id, name: item.name, category: item.category })),
+          cards: mine.reduce((total, item) => total + (cardsIn.get(item.id) ?? 0), 0),
+          issues: cards.filter((card) => inColumn.has(card.statusId)),
+        };
+      }),
+      offBoard: away!.issues,
     };
   });
 }
@@ -300,6 +350,7 @@ export async function getIssueActivity(
         at: change.createdAt.toISOString(),
         by,
         throughClaude: change.accessTokenId !== null,
+        throughGithub: change.githubInstallationId !== null,
         action: change.action,
         field: change.field,
         oldValue: change.oldValue,
