@@ -216,6 +216,27 @@ describe('a message', () => {
     expect(await kept()).toEqual([{ account_name: 'shebok-labs', installed_by: '583231' }]);
   });
 
+  it('about a request that an owner approved also keeps who asked', async () => {
+    const id = randomInt(10_000_000_000, 90_000_000_000);
+    const message = {
+      action: 'created',
+      installation: { id, account: { login: 'shebok-labs' } },
+      sender: { id: 583231 },
+      requester: { id: 583299 },
+    };
+    await deliver('installation', message).expect(202);
+    const kept = (installation: number) =>
+      asOwner(
+        'select installed_by, requested_by from github_new_installations where installation_id = $1',
+        [installation],
+      );
+    expect(await kept(id)).toEqual([{ installed_by: '583231', requested_by: '583299' }]);
+    // GitHub says null when nobody asked.
+    const own = { ...message, installation: { ...message.installation, id: id + 1 } };
+    await deliver('installation', { ...own, requester: null }).expect(202);
+    expect(await kept(id + 1)).toEqual([{ installed_by: '583231', requested_by: null }]);
+  });
+
   it('about a connected installation saves a job, and nothing about who installed it', async () => {
     const message = {
       action: 'suspend',
@@ -268,16 +289,17 @@ describe('a message', () => {
   });
 });
 
-it('forgets messages after 7 days, and installations nobody connected after one', async () => {
+it('forgets messages after 7 days, and installations nobody connected after one, or 30 if asked for', async () => {
   const [old, recent] = [randomUUID(), randomUUID()];
   await asOwner(
     `insert into github_deliveries (id, created_at) values ($1, now() - interval '8 days'), ($2, now() - interval '6 days')`,
     [old, recent],
   );
-  const ids = [randomInt(1e10, 2e10), randomInt(3e10, 4e10)];
+  const ids = [1e10, 3e10, 5e10, 7e10].map((from) => randomInt(from, from + 1e10));
   await asOwner(
-    `insert into github_new_installations (installation_id, account_name, installed_by, created_at)
-     values ($1, 'x', 1, now() - interval '25 hours'), ($2, 'x', 1, now() - interval '23 hours')`,
+    `insert into github_new_installations (installation_id, account_name, installed_by, requested_by, created_at)
+     values ($1, 'x', 1, null, now() - interval '25 hours'), ($2, 'x', 1, null, now() - interval '23 hours'),
+       ($3, 'x', 1, 2, now() - interval '31 days'), ($4, 'x', 1, 2, now() - interval '29 days')`,
     ids,
   );
   await forgetOldMessages();
@@ -286,7 +308,7 @@ it('forgets messages after 7 days, and installations nobody connected after one'
     'select installation_id as id from github_new_installations where installation_id = any($1)',
     [ids],
   );
-  expect(left.map((row) => Number(row.id))).toEqual([ids[1]]);
+  expect(left.map((row) => Number(row.id)).sort()).toEqual([ids[1], ids[3]]);
 });
 
 describe('messages that GitHub could not deliver', () => {

@@ -257,6 +257,17 @@ export const routes: Route[] = [
   ),
   workspaceRoute(
     'post',
+    '/github/finish',
+    'workspace.integrations',
+    {
+      summary: 'After an owner approved a request, or after stopping halfway: where to sign in',
+      body: c.finishGithubBody,
+      response: c.githubAddress,
+    },
+    ({ body, cookie }, ctx) => github.startFinishing(ctx, cookie.token!, body),
+  ),
+  workspaceRoute(
+    'post',
     '/github/confirm',
     'workspace.integrations',
     {

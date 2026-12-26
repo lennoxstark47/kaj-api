@@ -1,11 +1,12 @@
 import { createHash, createHmac } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { config } from '../../config.js';
 import type {
   chooseRepositoriesBody,
   confirmGithubBody,
+  finishGithubBody,
   signInToGithubBody,
 } from '../../contract/index.js';
 import { database, withWorkspace, type Tx } from '../../db/client.js';
@@ -34,6 +35,9 @@ import { githubSettings } from './settings.js';
  * there, and Kaj checks that they are the one who installed the app. The number of the installation
  * comes back in an address that anyone can write, so it proves nothing. GitHub's signed message
  * about the installation does.
+ *
+ * Someone who may not install it can ask an owner of the account. The same message then names both, and
+ * the one who asked finishes later: they sign in, and Kaj looks for what was approved for them.
  */
 
 /** Long enough to find the right person in a company. */
@@ -55,7 +59,9 @@ const returnTo = () => `${config().KAJ_URL.replace(/\/+$/, '')}/github/callback`
 const verifierFor = (state: string) =>
   createHmac('sha256', config().KAJ_SECRET).update(`pkce:${state}`).digest('base64url');
 
-async function newState(tx: Tx, ctx: Ctx, session: string, installationId: number | null) {
+type Step = 'choosing' | 'finding' | { installationId: number };
+
+async function newState(tx: Tx, ctx: Ctx, session: string, step: Step) {
   const state = newToken();
   await tx.delete(githubSignIns).where(lt(githubSignIns.expiresAt, new Date()));
   await tx.insert(githubSignIns).values({
@@ -63,7 +69,8 @@ async function newState(tx: Tx, ctx: Ctx, session: string, installationId: numbe
     userId: ctx.userId,
     stateHash: hashToken(state),
     sessionHash: hashSession(session),
-    installationId,
+    installationId: typeof step === 'object' ? step.installationId : null,
+    finding: step === 'finding',
     expiresAt: new Date(Date.now() + lifetimeMs),
   });
   return state;
@@ -85,7 +92,9 @@ async function useState(
         eq(githubSignIns.sessionHash, hashSession(session)),
         eq(githubSignIns.userId, ctx.userId),
         sql`${githubSignIns.expiresAt} > now()`,
-        (step === 'choosing' ? isNull : isNotNull)(githubSignIns.installationId),
+        step === 'choosing'
+          ? and(isNull(githubSignIns.installationId), eq(githubSignIns.finding, false))
+          : or(isNotNull(githubSignIns.installationId), eq(githubSignIns.finding, true)),
       ),
     )
     .returning({ installationId: githubSignIns.installationId });
@@ -98,7 +107,7 @@ const startAgain = () =>
 /** Where to choose an account and its repositories. */
 export async function startConnecting(ctx: Ctx, session: string) {
   const { url, slug } = mayConnect(ctx);
-  const state = await withWorkspace(ctx, (tx) => newState(tx, ctx, session, null));
+  const state = await withWorkspace(ctx, (tx) => newState(tx, ctx, session, 'choosing'));
   return { url: `${url}/apps/${slug}/installations/new?state=${state}` };
 }
 
@@ -108,11 +117,30 @@ export async function startSigningIn(
   session: string,
   { state, installationId }: z.infer<typeof signInToGithubBody>,
 ) {
-  const { url, clientId } = mayConnect(ctx);
+  const settings = mayConnect(ctx);
   const next = await withWorkspace(ctx, async (tx) => {
     await useState(tx, ctx, session, state, 'choosing');
-    return newState(tx, ctx, session, installationId);
+    return newState(tx, ctx, session, { installationId });
   });
+  return signInPage(settings, next);
+}
+
+/**
+ * Where to sign in, for someone whose request was approved, or who stopped halfway. The number only
+ * says which one they mean, when there are several. The last step checks it like any other.
+ */
+export async function startFinishing(
+  ctx: Ctx,
+  session: string,
+  { installationId }: z.infer<typeof finishGithubBody>,
+) {
+  const settings = mayConnect(ctx);
+  const step = installationId === undefined ? 'finding' : { installationId };
+  const next = await withWorkspace(ctx, (tx) => newState(tx, ctx, session, step));
+  return signInPage(settings, next);
+}
+
+function signInPage({ url, clientId }: { url: string; clientId: string }, next: string) {
   const question = new URLSearchParams({
     client_id: clientId,
     redirect_uri: returnTo(),
@@ -123,18 +151,52 @@ export async function startSigningIn(
   return { url: `${url}/login/oauth/authorize?${question.toString()}` };
 }
 
-/** Whether GitHub's signed message named this person as the one who installed the app. */
-async function installedBy(installation: number, person: number) {
+/** Whether GitHub's signed message named this person as the one who installed the app, or asked for it. */
+async function belongsTo(installation: number, person: number) {
   const until = Date.now() + patience.ms;
   for (;;) {
     const { rows } = await database().execute<{ fits: boolean | null }>(
-      sql`select github_installed_by(${installation}, ${person}) as fits`,
+      sql`select github_belongs_to(${installation}, ${person}) as fits`,
     );
     const fits = rows[0]!.fits;
     if (fits !== null) return fits;
     if (Date.now() >= until) return false;
     await sleep(patience.everyMs);
   }
+}
+
+/** What waits for this person. If there are several, they must say which, because each is one workspace's. */
+async function findWaiting(person: number) {
+  const { rows } = await database().execute<{ installation: string }>(
+    sql`select * from github_waiting_for(${person}) as installation`,
+  );
+  const all = await whileWaiting(() =>
+    Promise.all(
+      rows.map(async (row) => {
+        const installationId = Number(row.installation);
+        return { installationId, found: await readInstallation(installationId) };
+      }),
+    ),
+  );
+  // Without those that were uninstalled since.
+  const there = all.flatMap(({ installationId, found }) =>
+    found ? [{ installationId, found }] : [],
+  );
+  if (there.length === 0) {
+    throw conflict(
+      'github_nothing_waiting',
+      "Nothing is waiting for you on GitHub. If you asked an owner for Kaj, they haven't approved it yet, or it was more than 30 days ago.",
+    );
+  }
+  if (there.length > 1) {
+    throw conflict('github_several', 'Several GitHub accounts are waiting. Choose one.', {
+      accounts: there.map(({ installationId, found }) => ({
+        installationId,
+        name: found.accountName,
+      })),
+    });
+  }
+  return there[0]!;
 }
 
 /** The last step. After it, the admin can choose repositories for projects. */
@@ -146,17 +208,22 @@ export async function finishConnecting(
   mayConnect(ctx);
   // Used up before anything else, so a second try with the same state finds nothing.
   const used = await withWorkspace(ctx, (tx) => useState(tx, ctx, session, state, 'signing in'));
-  const installationId = used.installationId!;
   const person = await whileWaiting(() => whoSignedIn(code, verifierFor(state), returnTo()));
   if (person === null) throw startAgain();
-  const found =
-    (await installedBy(installationId, person)) &&
-    (await whileWaiting(() => readInstallation(installationId)));
+  const { installationId, found } =
+    used.installationId === null
+      ? await findWaiting(person)
+      : {
+          installationId: used.installationId,
+          found:
+            (await belongsTo(used.installationId, person)) &&
+            (await whileWaiting(() => readInstallation(used.installationId!))),
+        };
   if (!found) {
     // The same for a wrong number, so nobody learns which installations exist.
     throw conflict(
       'github_not_installer',
-      "GitHub doesn't confirm that you installed Kaj there. Only the person who installs it can connect it. If that was you, uninstall Kaj on GitHub, then connect again.",
+      "GitHub doesn't confirm that you installed Kaj there. Only the person who installed it, or who asked an owner for it, can connect it. If that was you, uninstall Kaj on GitHub, then connect again.",
     );
   }
   await withWorkspace(ctx, async (tx) => {

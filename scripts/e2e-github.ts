@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomInt, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type { Ctx } from '../src/services/context.js';
 import {
@@ -13,8 +13,11 @@ import {
 /* A GitHub for the browser tests, with pages to install the app and sign in. Nothing leaves this computer. */
 
 const appSlug = 'kaj-e2e';
-/** Everyone who signs in on this GitHub is the same person. */
+/** Everyone who signs in on this GitHub is the same person, except someone who asked an owner. */
 const person = 1001;
+const asker = 3003;
+/** Owns the accounts where the other may only ask. */
+const accountOwner = 2002;
 
 /** Settings of an app that exists only here. Set before anything reads them. */
 export const githubSettings = () => ({
@@ -45,14 +48,15 @@ export async function startGithubForBrowsers() {
   const home = `${process.env.KAJ_URL}/github/installed`;
 
   /** Pages for a person, and two addresses where a test changes things. */
-  const pages = async ({ method, path, body }: Asked) => {
+  const pages = async ({ method, path, body, headers }: Asked) => {
     const { pathname, searchParams } = new URL(path, 'http://github.test');
     const given = (name: string) => safe(searchParams.get(name) ?? '');
     if (pathname === `/apps/${appSlug}/installations/new`) {
       return page(
         'Install Kaj',
         `<form action="/install"><input type="hidden" name="state" value="${given('state')}">
-         <label>Account <input name="login"></label><button>Install</button></form>`,
+         <label>Account <input name="login"></label><button>Install</button>
+         <button formaction="/ask">Request</button></form>`,
       );
     }
     if (pathname === '/install') {
@@ -67,6 +71,19 @@ export async function startGithubForBrowsers() {
       });
       return goTo(`${home}?installation_id=${id}&setup_action=install&state=${given('state')}`);
     }
+    // An owner gets an email. The test approves it with the address after this one.
+    if (pathname === '/ask') {
+      const back = goTo(`${home}?setup_action=request&state=${given('state')}`);
+      return { ...back, headers: { ...back.headers, 'set-cookie': 'asked=yes; Path=/' } };
+    }
+    if (method === 'POST' && pathname === '/stand-in/approve') {
+      const { login } = JSON.parse(body) as { login: string };
+      const repositories = [
+        { id: randomInt(1, 2 ** 40), full_name: `${login}/app`, private: true },
+      ];
+      await github.install(accountOwner, { login, repositories, askedBy: asker });
+      return { body: {} };
+    }
     if (/^\/organizations\/[\w-]+\/settings\/installations\/\d+$/.test(pathname)) {
       const id = pathname.split('/').at(-1);
       return page(
@@ -75,7 +92,10 @@ export async function startGithubForBrowsers() {
       );
     }
     if (pathname === '/login/oauth/authorize') {
-      const { state, code } = github.signIn(`http://github.test${path}`, person);
+      const { state, code } = github.signIn(
+        `http://github.test${path}`,
+        headers.cookie?.includes('asked=yes') ? asker : person,
+      );
       const answer = new URLSearchParams({ code, state });
       return goTo(`${searchParams.get('redirect_uri')}?${answer.toString()}`);
     }

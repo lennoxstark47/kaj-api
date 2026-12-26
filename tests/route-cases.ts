@@ -173,6 +173,10 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     },
     expect: adminsOnly(200),
   },
+  'POST /github/finish': {
+    request: (w) => ({ path: `${w.base}/github/finish`, body: {} }),
+    expect: adminsOnly(200),
+  },
   'POST /github/confirm': {
     request: async (w) => {
       const github = await sharedGithub();
