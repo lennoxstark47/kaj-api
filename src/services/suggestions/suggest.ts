@@ -46,53 +46,51 @@ const kinshipCounts = 0.05;
 
 type Ticket = Traits & { id: string | null; title: string };
 
-/** What the project has, read once for any number of tickets. */
+type HistoryRow = {
+  id: string;
+  title: string;
+  done: boolean;
+  subtask: boolean;
+  /** In seconds, because a date costs far more to read ten thousand times. */
+  completed: number | null;
+};
+
+/**
+ * What the project has, read once for any number of tickets. All its titles are needed, so only what
+ * every one of them needs is read here. The rest follows for the few that are alike.
+ */
 async function readHistory(tx: Tx, project: FoundProject, withSubtasks: boolean) {
-  const rows = await tx
-    .select({
-      id: issues.id,
-      title: issues.title,
-      type: issues.type,
-      parentId: issues.parentId,
-      done: sql<boolean>`${statuses.category} = 'done'`,
-      completedAt: issues.completedAt,
-    })
-    .from(issues)
-    .innerJoin(statuses, eq(statuses.id, issues.statusId))
-    .where(
-      and(
-        eq(issues.projectId, project.id),
-        isNull(issues.archivedAt),
-        // A subtask's title, such as "Write the tests", says little without its parent.
-        notInArray(issues.type, withSubtasks ? ['epic'] : ['epic', 'subtask']),
-      ),
-    );
+  // A subtask's title, such as "Write the tests", says little without its parent.
+  const { rows } = await tx.execute<HistoryRow>(sql`
+    select i.id, i.title, s.category = 'done' as done, i.type = 'subtask' as subtask,
+      extract(epoch from i.completed_at)::float8 as completed
+    from issues i join statuses s on s.id = i.status_id
+    where i.project_id = ${project.id} and i.archived_at is null and i.type <> 'epic'
+      ${withSubtasks ? sql`` : sql`and i.type <> 'subtask'`}`);
   const compare = readTitles(rows);
   return {
-    finished: rows.filter((row) => row.done && row.type !== 'subtask').length,
+    finished: rows.filter((row) => row.done && !row.subtask).length,
     find: async (ticket: Ticket) => {
       const near = compare(ticket.title)
         .filter(({ item, alike }) => alike >= alikeFrom && item.id !== ticket.id)
-        // An issue isn't a copy of its own subtask, or the other way round.
-        .filter(
-          ({ item }) =>
-            item.id !== ticket.parentId && (ticket.id === null || item.parentId !== ticket.id),
-        )
-        .sort(
-          (a, b) => b.alike - a.alike || +(b.item.completedAt ?? 0) - +(a.item.completedAt ?? 0),
-        );
+        .sort((a, b) => b.alike - a.alike || (b.item.completed ?? 0) - (a.item.completed ?? 0));
       const part = (done: boolean) => near.filter(({ item }) => item.done === done).slice(0, 50);
       const some = [...part(true), ...part(false)];
-      const named = await labelsOf(
+      const traits = await traitsOf(
         tx,
         some.map(({ item }) => item.id),
       );
       const ordered = some
-        .map(({ item, alike }) => ({
-          id: item.id,
-          done: item.done,
-          alike:
-            alike + kinshipCounts * kinship(ticket, { ...item, labels: named.get(item.id) ?? [] }),
+        .map(({ item, alike }) => ({ ...item, alike, traits: traits.get(item.id)! }))
+        // An issue isn't a copy of its own subtask, or the other way round.
+        .filter(
+          ({ id, traits }) =>
+            id !== ticket.parentId && (ticket.id === null || traits.parentId !== ticket.id),
+        )
+        .map(({ id, done, alike, traits }) => ({
+          id,
+          done,
+          alike: alike + kinshipCounts * kinship(ticket, traits),
         }))
         .sort((a, b) => b.alike - a.alike);
       return {
@@ -101,6 +99,19 @@ async function readHistory(tx: Tx, project: FoundProject, withSubtasks: boolean)
       };
     },
   };
+}
+
+/** What puts alike issues in order. */
+async function traitsOf(tx: Tx, issueIds: string[]) {
+  if (issueIds.length === 0) return new Map<string, Traits>();
+  const rows = await tx
+    .select({ id: issues.id, type: issues.type, parentId: issues.parentId })
+    .from(issues)
+    .where(inArray(issues.id, issueIds));
+  const named = await labelsOf(tx, issueIds);
+  return new Map<string, Traits>(
+    rows.map(({ id, ...row }) => [id, { ...row, labels: named.get(id) ?? [] }]),
+  );
 }
 
 async function labelsOf(tx: Tx, issueIds: string[]) {
@@ -115,8 +126,15 @@ async function labelsOf(tx: Tx, issueIds: string[]) {
   return named;
 }
 
-/** Everyone who is active in the project and may change issues, with the points they have open. */
-async function readCandidates(tx: Tx, project: FoundProject): Promise<Candidate[]> {
+/**
+ * Everyone who is active in the project and may change issues, or those of them among some people,
+ * with the points they have open.
+ */
+async function readCandidates(
+  tx: Tx,
+  project: FoundProject,
+  among?: string[],
+): Promise<Candidate[]> {
   const rows = await tx
     .select({
       id: users.id,
@@ -134,7 +152,12 @@ async function readCandidates(tx: Tx, project: FoundProject): Promise<Candidate[
       and(eq(memberships.userId, projectMembers.userId), isNull(memberships.deactivatedAt)),
     )
     .innerJoin(users, eq(users.id, projectMembers.userId))
-    .where(eq(projectMembers.projectId, project.id))
+    .where(
+      and(
+        eq(projectMembers.projectId, project.id),
+        among ? inArray(projectMembers.userId, among) : undefined,
+      ),
+    )
     .orderBy(asc(sql`lower(${users.name})`), asc(users.id));
   return rows
     .filter(({ role, workspaceRole }) =>
@@ -254,6 +277,7 @@ export async function suggestIn(tx: Tx, ctx: Ctx, project: FoundProject, ticket:
   const history = await readHistory(tx, project, ticket.type === 'subtask');
   const found = ticket.type === 'epic' ? { finished: [], open: [] } : await history.find(ticket);
   const finished = await describeFinished(tx, ctx, project, found.finished);
+  const doers = [...new Set(finished.flatMap((issue) => issue.assigneeId ?? []))];
   const openIds = found.open.map((one) => one.id);
   const open =
     openIds.length === 0
@@ -265,7 +289,7 @@ export async function suggestIn(tx: Tx, ctx: Ctx, project: FoundProject, ticket:
     /** Finished issues in the project, for "Little to go on". */
     finished: history.finished,
     little: finished.length < enough,
-    ...choosePeople(finished, finished.length > 0 ? await readCandidates(tx, project) : []),
+    ...choosePeople(finished, doers.length > 0 ? await readCandidates(tx, project, doers) : []),
     alike: finished.map(({ key, type, title, fixes, minutes, points }) => ({
       key,
       type,

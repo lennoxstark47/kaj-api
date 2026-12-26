@@ -8,30 +8,15 @@
 /** From here on, two titles are alike. A working answer, to look at after a month of use. */
 export const alikeFrom = 0.45;
 
-type Title = { words: string[]; letters: () => Set<string> };
-
-export function readTitle(title: string): Title {
-  // Marks belong to the word: without them Bangla falls apart at every vowel sign.
-  const found =
+/** Each word once. Marks belong to it: without them Bangla falls apart at every vowel sign. */
+const wordsOf = (title: string) => [
+  ...new Set(
     title
       .normalize('NFKC')
       .toLowerCase()
-      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  const words = [...new Set(found)];
-  let letters: Set<string> | undefined;
-  return {
-    words,
-    letters: () => {
-      if (letters) return letters;
-      letters = new Set();
-      for (const word of words) {
-        const padded = `  ${word} `;
-        for (let i = 0; i + 3 <= padded.length; i += 1) letters.add(padded.slice(i, i + 3));
-      }
-      return letters;
-    },
-  };
-}
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [],
+  ),
+];
 
 /**
  * As if there were this many more titles. Without it, a project whose first tickets all start with
@@ -39,44 +24,73 @@ export function readTitle(title: string): Title {
  */
 const imagined = 20;
 
-/** Every title of a project, read once, so that many can be compared with them. */
+/**
+ * Every title of a project, read once, so that many can be compared with them. Titles share most of
+ * their words, so letters are worked out once for each word. Three letters become a number, because
+ * thousands of short texts would cost more than all the comparing.
+ */
 export function readTitles<T extends { title: string }>(items: T[]) {
-  const all = items.map((item) => ({ item, title: readTitle(item.title) }));
+  const all = items.map((item) => ({ item, words: wordsOf(item.title) }));
   const having = new Map<string, number[]>();
-  all.forEach(({ title }, index) => {
-    for (const word of title.words) {
+  all.forEach(({ words }, index) => {
+    for (const word of words) {
       const known = having.get(word);
       if (known) known.push(index);
       else having.set(word, [index]);
     }
   });
 
+  const numbers = new Map<string, number>();
+  const letters = new Map<string, number[]>();
+  const lettersOf = (word: string) => {
+    const known = letters.get(word);
+    if (known) return known;
+    const padded = `  ${word} `;
+    const found: number[] = [];
+    for (let i = 0; i + 3 <= padded.length; i += 1) {
+      const three = padded.slice(i, i + 3);
+      let number = numbers.get(three);
+      if (number === undefined) numbers.set(three, (number = numbers.size));
+      found.push(number);
+    }
+    letters.set(word, found);
+    return found;
+  };
+
   /** How alike each one is to this title, from 0 to 1. Those with no word in common are left out. */
   return function compare(text: string): { item: T; alike: number }[] {
-    const wanted = readTitle(text);
+    const wanted = wordsOf(text);
     const weight = (word: string) =>
       Math.log((all.length + imagined) / ((having.get(word)?.length ?? 0) + 1));
     const sum = (words: string[]) => words.reduce((total, word) => total + weight(word), 0);
     const shared = new Map<number, number>();
-    for (const word of wanted.words) {
+    for (const word of wanted) {
       for (const index of having.get(word) ?? []) {
         shared.set(index, (shared.get(index) ?? 0) + weight(word));
       }
     }
-    const ownWeight = sum(wanted.words);
-    const letters = wanted.letters();
+    const ownWeight = sum(wanted);
+    const ownLetters = new Set(wanted.flatMap(lettersOf));
+    /** By the number of three letters: the last title that had them, so each counts once in it. */
+    const lastIn: number[] = [];
     const result: { item: T; alike: number }[] = [];
     for (const [index, common] of shared) {
-      const { item, title } = all[index]!;
-      const words = (2 * common) / (ownWeight + sum(title.words));
+      const { item, words } = all[index]!;
+      const said = (2 * common) / (ownWeight + sum(words));
       // They share only common words. The spelling would have to be nearly the same to make up for
       // it, and then they would share other words too.
-      if (words < 0.1) continue;
-      const theirs = title.letters();
-      let same = 0;
-      for (const three of letters) if (theirs.has(three)) same += 1;
-      const spelled = same / (letters.size + theirs.size - same);
-      result.push({ item, alike: (words + spelled) / 2 });
+      if (said < 0.1) continue;
+      let [size, same] = [0, 0];
+      for (const word of words) {
+        for (const three of lettersOf(word)) {
+          if (lastIn[three] === index) continue;
+          lastIn[three] = index;
+          size += 1;
+          if (ownLetters.has(three)) same += 1;
+        }
+      }
+      const spelled = same / (ownLetters.size + size - same);
+      result.push({ item, alike: (said + spelled) / 2 });
     }
     return result;
   };

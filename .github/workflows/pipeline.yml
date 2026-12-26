@@ -55,7 +55,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
-      - run: npm test -- tests/search.test.ts tests/suggestions.test.ts --testNamePattern 'within \d+ ms'
+      # One file after the other. Side by side, each would measure the other's work too.
+      - run: npm test -- tests/search.test.ts tests/suggestions.test.ts --no-file-parallelism --testNamePattern 'within \d+ ms'
 
   image:
     name: Docker image

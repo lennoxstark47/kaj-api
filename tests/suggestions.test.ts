@@ -166,6 +166,20 @@ describe('a suggestion', () => {
     expect(answer.open).toHaveLength(3);
   });
 
+  it('of equally alike ones, prefers those finished last', async () => {
+    const made: Made[] = [];
+    for (let n = 0; n < 6; n += 1) made.push(await finish(likeIt.title, world.developer));
+    // The first is the latest, past the year in which seconds outgrow 32 bits. The last is the oldest.
+    for (const [index, { key }] of made.entries()) {
+      await asOwner(
+        `update issues set completed_at = make_date($1, 1, 1) where workspace_id = $2 and number = $3`,
+        [2040 - index * 4, world.workspaceId, Number(key.split('-')[1])],
+      );
+    }
+    const { alike } = await ask(likeIt);
+    expect(alike.map((one) => one.key)).toEqual(made.slice(0, 5).map((one) => one.key));
+  });
+
   it.each([
     ['an epic', { title: 'Payments', type: 'epic' }],
     ['no title', { title: ' ', type: 'task' }],
