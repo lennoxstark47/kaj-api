@@ -1018,8 +1018,10 @@ export const githubSignIns = pgTable(
     stateHash: text('state_hash').notNull().unique(),
     /** The browser that started it. */
     sessionHash: text('session_hash').notNull(),
-    /** Empty while they choose repositories, and set while they sign in to prove who they are. */
+    /** Set while they sign in to prove who they are, for the one that they just chose. */
     installationId: githubId('installation_id'),
+    /** They sign in without naming one, and Kaj looks for what waits for them. */
+    finding: boolean('finding').notNull().default(false),
     expiresAt: at('expires_at').notNull(),
   },
   (t) => [
@@ -1041,10 +1043,14 @@ export const githubDeliveries = pgTable('github_deliveries', {
   createdAt: createdAt(),
 }).enableRLS();
 
-/** Who installed the app, according to GitHub's signed message. Kept for a day, to connect with. */
+/**
+ * Who installed the app, according to GitHub's signed message, and who had asked an owner for it. Kept
+ * for a day, to connect with, or for 30 days when someone had asked, because they weren't there.
+ */
 export const githubNewInstallations = pgTable('github_new_installations', {
   installationId: githubId('installation_id').primaryKey(),
   createdAt: createdAt(),
   accountName: text('account_name').notNull(),
   installedBy: githubId('installed_by').notNull(),
+  requestedBy: githubId('requested_by'),
 }).enableRLS();

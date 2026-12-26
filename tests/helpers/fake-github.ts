@@ -319,10 +319,17 @@ export async function startFakeGithub({
         repository: { id: repository.id },
         pull_request: { number: pull.number },
       }),
-    /** Installs the app, and sends the signed message about it, unless told to leave that out. */
+    /**
+     * Installs the app, and sends the signed message about it, unless told to leave that out. With
+     * askedBy, that person had asked for it, and an owner approved.
+     */
     async install(
       person: number,
-      { announced = true, ...fields }: Partial<Installation> & { announced?: boolean } = {},
+      {
+        announced = true,
+        askedBy,
+        ...fields
+      }: Partial<Installation> & { announced?: boolean; askedBy?: number } = {},
     ) {
       const id = randomInt(10_000_000_000, 90_000_000_000);
       const installation: Installation = {
@@ -336,14 +343,15 @@ export async function startFakeGithub({
         ...fields,
       };
       installations.set(id, installation);
-      if (announced) await this.announce(id, person);
+      if (announced) await this.announce(id, person, askedBy);
       return id;
     },
-    announce: (id: number, person: number) =>
+    announce: (id: number, person: number, askedBy?: number) =>
       tell('installation', {
         action: 'created',
         installation: { id, account: { login: installations.get(id)?.login ?? 'x' } },
         sender: { id: person },
+        ...(askedBy === undefined ? {} : { requester: { id: askedBy } }),
       }),
     /** Someone opens the address that Kaj gave and signs in. GitHub sends them back with a code. */
     signIn(address: string, person: number) {

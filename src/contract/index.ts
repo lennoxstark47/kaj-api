@@ -396,6 +396,8 @@ export const signInToGithubBody = z.object({
   state: linkToken,
   installationId: z.int().positive(),
 });
+/** Leave the number out to let Kaj find it. */
+export const finishGithubBody = z.object({ installationId: z.int().positive().optional() });
 export const confirmGithubBody = z.object({ state: linkToken, code: linkToken });
 export const chooseRepositoriesBody = z.object({ repositories: z.array(id).max(200) });
 

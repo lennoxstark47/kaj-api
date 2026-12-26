@@ -25,13 +25,15 @@ const installation = z.object({
     account: z.object({ login: z.string().optional(), slug: z.string().optional() }),
   }),
   sender: z.object({ id }),
+  // Who had asked for it, when an owner approved a request.
+  requester: z.object({ id }).nullish(),
 });
 
 type Plan = {
   installation: number;
   addJob: (tx: Tx, workspaceId: string) => Promise<void>;
-  /** The app was just installed, and by whom. */
-  installed?: { account: string; by: number };
+  /** The app was just installed, by whom, and who had asked for it. */
+  installed?: { account: string; by: number; askedBy: number | null };
 };
 
 /** What to do about a message, or nothing for events that Kaj doesn't use. */
@@ -61,7 +63,7 @@ function planFor(event: string, message: unknown): Plan | null {
     }
     case 'installation':
     case 'installation_repositories': {
-      const { action, installation: which, sender } = installation.parse(message);
+      const { action, installation: which, sender, requester } = installation.parse(message);
       return {
         installation: which.id,
         addJob: (tx, workspaceId) =>
@@ -71,6 +73,7 @@ function planFor(event: string, message: unknown): Plan | null {
               installed: {
                 account: which.account.login ?? which.account.slug ?? '',
                 by: sender.id,
+                askedBy: requester?.id ?? null,
               },
             }
           : {}),
@@ -107,13 +110,13 @@ export async function receiveMessage(delivery: string, event: string, message: u
   const { addJob, installation, installed } = plan;
   await withFoundWorkspace(async (tx) => {
     const { rows } = await tx.execute<{ workspace_id: string | null }>(
-      sql`select github_receive(${delivery}, ${installation}, ${installed?.account ?? null}, ${installed?.by ?? null}) as workspace_id`,
+      sql`select github_receive(${delivery}, ${installation}, ${installed?.account ?? null}, ${installed?.by ?? null}, ${installed?.askedBy ?? null}) as workspace_id`,
     );
     return rows[0]!.workspace_id;
   }, addJob);
 }
 
-/** Message numbers after a week, and installations nobody connected after a day. */
+/** Message numbers after a week, and installations nobody connected after a day, or 30 if asked for. */
 export async function forgetOldMessages() {
   await database().execute(sql`select github_forget()`);
 }
