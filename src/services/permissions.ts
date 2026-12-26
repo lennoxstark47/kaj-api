@@ -27,6 +27,8 @@ const projectPermissions = {
   'issue.write': ['developer', 'manager'],
   // Pull requests and their commits. A viewer is often a client, and their titles aren't for them.
   'development.view': ['developer', 'manager'],
+  // Who could take an issue, from how others like it went. It tells about colleagues and pull requests.
+  'suggestion.view': ['developer', 'manager'],
   // A card that moves by itself shouldn't be a mystery to those who work on it.
   'automation.view': ['developer', 'manager'],
   'automation.manage': ['manager'],

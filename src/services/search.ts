@@ -16,6 +16,7 @@ import type { z } from 'zod';
 import type { IssueType, priority, statusCategory } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
 import { issues, projects, sprints, statuses, users } from '../db/schema.js';
+import { branchName } from './branch-name.js';
 import type { Ctx } from './context.js';
 import { invalid } from './errors.js';
 import { claudeMark, parents, readKey, showMark, sprintOf } from './issue-views.js';
@@ -98,6 +99,7 @@ export const showRow = ({
   ...row
 }: Row) => ({
   key: `${projectKey}-${number}`,
+  branch: branchName(`${projectKey}-${number}`, row.title),
   ...row,
   parent: parent && { ...parent, key: `${projectKey}-${parent.number}` },
   archived: archivedAt !== null,

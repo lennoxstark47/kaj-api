@@ -269,6 +269,7 @@ describe('the list of tools', () => {
         'get_project',
         'search_issues',
         'get_issue',
+        'suggest_assignee',
         'list_sprints',
         'list_time',
         'get_report',

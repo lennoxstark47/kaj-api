@@ -1047,6 +1047,8 @@ export const pullRequests = pgTable(
     /** From before GitHub was asked. An answer that was asked for earlier is out of date. */
     readAt: at('read_at').notNull(),
     checksReadAt: at('checks_read_at').notNull(),
+    /** When the results of its earlier commits were read. Empty until then, which happens once. */
+    triesReadAt: at('tries_read_at'),
   },
   (t) => [
     unique('pull_requests_workspace_id').on(t.workspaceId, t.id),
@@ -1087,6 +1089,34 @@ export const pullRequestCommits = pgTable(
       foreignColumns: [pullRequests.workspaceId, pullRequests.id],
     }),
     inWorkspace(),
+  ],
+);
+
+/**
+ * How each commit did: its tests ended, or a reviewer wanted changes. GitHub only says how a pull
+ * request is now, so without this nobody could tell whether it was right the first time.
+ */
+export const pullRequestTries = pgTable(
+  'pull_request_tries',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    /** Can be one that is no longer in the branch, because it was rewritten. */
+    commit: text('commit').notNull(),
+    result: text('result', { enum: ['passed', 'failed', 'changes'] }).notNull(),
+    happenedAt: at('happened_at').notNull(),
+  },
+  (t) => [
+    unique('pull_request_tries_commit').on(t.pullRequestId, t.commit),
+    foreignKey({
+      name: 'pull_request_tries_link',
+      columns: [t.workspaceId, t.pullRequestId],
+      foreignColumns: [pullRequests.workspaceId, pullRequests.id],
+    }),
+    inWorkspace(),
+    check('pull_request_tries_result', sql`result in ('passed', 'failed', 'changes')`),
   ],
 );
 

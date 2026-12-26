@@ -172,6 +172,21 @@ export const startSprintBody = z.object({ startsOn: calendarDay, endsOn: calenda
 export const completeSprintBody = z.object({
   moveUnfinishedTo: z.union([z.literal('backlog'), id], 'Choose where unfinished issues go'),
 });
+/** An issue that exists, or one that is being written. An epic is taken by nobody. */
+export const suggestionsBody = z.union(
+  [
+    z.strictObject({ issue: issueKey }),
+    z.strictObject({
+      title: issueTitle,
+      type: issueType.exclude(['epic']),
+      parent: issueKey.nullable().optional(),
+      labels: issueFields.shape.labels.optional(),
+    }),
+  ],
+  'Send an issue, or a title and a type',
+);
+/** Which list: a sprint, or empty for the backlog. */
+export const backlogSuggestionsBody = z.object({ sprintId: id.nullable() });
 export const boardQuery = z.object({
   /** Separated by commas. Epics and subtasks are left out unless asked for. */
   types: z
@@ -834,6 +849,8 @@ export const linkPullRequestBody = z.object({ url: z.string().trim().min(1).max(
 /** What a card needs. Short, because a board can hold hundreds. */
 export const card = z.object({
   key: z.string(),
+  /** What to call its branch, so that Kaj links the two. */
+  branch: z.string(),
   /** Which status in its column holds it. A column can show more than one. */
   statusId: id,
   type: issueType,
@@ -854,6 +871,8 @@ export const card = z.object({
 /** A line in the Backlog, Issues and My issues. */
 export const issueRow = z.object({
   key: z.string(),
+  /** What to call its branch, so that Kaj links the two. */
+  branch: z.string(),
   type: issueType,
   title: z.string(),
   status,
@@ -930,6 +949,8 @@ export const moveChoice = z.object({
 export const issue = z.object({
   id,
   key: z.string(),
+  /** What to call its branch, so that Kaj links the two. */
+  branch: z.string(),
   /** Every other status, with whether this person may move the issue there now. */
   moves: z.array(moveChoice),
   project: z.object({ key: z.string(), name: z.string() }),
@@ -980,6 +1001,72 @@ export const issue = z.object({
   completedAt: when.nullable(),
   lastChange: z.object({ at: when, by: person, throughClaude: z.boolean(), rule: byRule }),
   permissions: z.array(z.string()),
+});
+/** Someone who finished issues like it, and why them. There is never a score or a place. */
+const suggestedPerson = person.extend({
+  openPoints: z.number().int(),
+  /** Which of "alike" they finished. */
+  issues: z.array(z.string()),
+  /** In sentences, such as "Finished 3 issues like this one. All were merged on the first try." */
+  reason: z.string(),
+  /** In one line, such as "3 like it, 2 on the first try". */
+  short: z.string(),
+});
+export const suggestions = z.object({
+  /** Finished stories, tasks and bugs in the project. */
+  finished: z.number().int(),
+  /** Too few finished ones are like it to rely on. */
+  little: z.boolean(),
+  /** Empty when nobody who could take it finished one like it. */
+  person: suggestedPerson.nullable(),
+  /** At most two more, by open points. */
+  others: z.array(suggestedPerson),
+  /** Finished ones like it, at most five, the closest first. */
+  alike: z.array(
+    z.object({
+      key: z.string(),
+      type: issueType,
+      title: z.string(),
+      /** Such as "First try" or "Fixed once". */
+      tries: z.string(),
+      fixed: z.number().int(),
+      /** Left empty when nothing is logged, or it isn't yours to know. */
+      minutes: z.number().int().nullable(),
+      points: z.number().int().nullable(),
+    }),
+  ),
+  /** Open ones that say much the same, at most three. Perhaps it exists already. */
+  open: z.array(
+    z.object({
+      key: z.string(),
+      type: issueType,
+      title: z.string(),
+      status,
+      assignee: person.nullable(),
+    }),
+  ),
+  /** What most of "alike" have, and which ones. */
+  points: z.object({ points: z.number().int(), from: z.array(z.string()) }).nullable(),
+  /** What people wrote when one like it went wrong, in their own words. */
+  mistakes: z.array(
+    z.object({
+      issue: z.object({ key: z.string(), title: z.string() }),
+      text: z.string(),
+      from: z.enum(['comment', 'commit']),
+    }),
+  ),
+});
+export const backlogSuggestions = z.object({
+  /** How many issues in the list have nobody. Only the first 50 are here. */
+  total: z.number().int(),
+  issues: z.array(
+    issueRow.extend({
+      suggested: person.extend({ reason: z.string() }).nullable(),
+      little: z.boolean(),
+    }),
+  ),
+  /** Everyone who could take one, with the points they have open now. */
+  people: z.array(person.extend({ openPoints: z.number().int() })),
 });
 const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean(), rule: byRule });
 export const comment = entry.extend({

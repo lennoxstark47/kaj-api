@@ -67,6 +67,11 @@ export const toolCases: Record<string, ToolCase> = {
     bad: [{ key: 'the login bug' }, /doesn't exist/],
     expect: projectMembers,
   },
+  suggest_assignee: {
+    input: (own) => ({ issue: own }),
+    bad: [{ project: 'MED' }, /Give the key of an issue, or a project and a title/],
+    expect: issueWriters,
+  },
   list_sprints: {
     input: () => ({ project: 'MED' }),
     bad: [{ project: 'MED', state: 'late' }, /state/],

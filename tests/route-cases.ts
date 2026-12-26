@@ -412,6 +412,20 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     request: (w) => ({ path: `${w.base}/projects/MED/backlog` }),
     expect: projectMembers(200),
   },
+  'POST /projects/:key/suggestions': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/suggestions`,
+      body: { title: 'Sort by the earliest date', type: 'task' },
+    }),
+    expect: issueWriters(200),
+  },
+  'POST /projects/:key/suggestions/backlog': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/suggestions/backlog`,
+      body: { sprintId: null },
+    }),
+    expect: issueWriters(200),
+  },
   'GET /projects/:key/sprints': {
     request: (w) => ({ path: `${w.base}/projects/MED/sprints` }),
     expect: projectMembers(200),

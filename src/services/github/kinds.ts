@@ -22,6 +22,12 @@ export const checksJob: JobName<{ repository: number; commit: string }> = {
   payload: z.strictObject({ repository: number, commit: commitNumber }),
 };
 
+/** Reads how the earlier commits of a pull request did, once. */
+export const triesJob: JobName<{ repository: number; number: number }> = {
+  name: 'github.tries',
+  payload: z.strictObject({ repository: number, number }),
+};
+
 /** Looks through a repository's open pull requests, for ones that belong to an issue. */
 export const repositoryJob: JobName<{ repository: number }> = {
   name: 'github.repository',
