@@ -19,24 +19,29 @@ import { saveToday } from './sprint-days.js';
 
 /*
  * The shape of one project's board: its statuses, the columns that show them, and their card
- * limits. Saved in one go, so the board is never half changed. Phase 8 adds the workflow beside it.
+ * limits. Saved in one go, so the board is never half changed. The workflow page can add, rename and
+ * remove statuses too, and uses applyBoard below for it, so there is one way to change them.
  */
 
 type Body = z.infer<typeof saveBoardSettingsBody>;
 type StatusRow = typeof statuses.$inferSelect;
+/** The board as it should become. The caller has already looked at the version. */
+export type BoardChange = Omit<Body, 'settingsVersion'>;
 
 /**
  * Archived issues are counted too, because they move with the status. Counted by joining, not by a
  * subquery: in a query over one table Drizzle writes a column as a bare name, which a subquery over
  * another table would read as its own.
  */
-async function readStatuses(tx: Tx, projectId: string) {
+export async function readStatuses(tx: Tx, projectId: string) {
   return tx
     .select({
       id: statuses.id,
       name: statuses.name,
       category: statuses.category,
       columnId: statuses.columnId,
+      x: statuses.canvasX,
+      y: statuses.canvasY,
       issues: sql<number>`count(${issues.id})::int`,
     })
     .from(statuses)
@@ -46,7 +51,7 @@ async function readStatuses(tx: Tx, projectId: string) {
     .orderBy(asc(statuses.position), asc(statuses.id));
 }
 
-async function readColumns(tx: Tx, projectId: string) {
+export async function readColumns(tx: Tx, projectId: string) {
   return tx
     .select({
       id: boardColumns.id,
@@ -103,7 +108,7 @@ type Plan = {
 };
 
 /** Everything that would make the board impossible, said in the words of the form. */
-function check(body: Body, before: StatusRow[]): Plan {
+function check(body: BoardChange, before: StatusRow[]): Plan {
   const byId = new Map(before.map((status) => [status.id, status]));
   const seen = new Set<string>();
   for (const status of body.statuses) {
@@ -231,6 +236,139 @@ async function applyCategory(
   await tx.update(issues).set({ completedAt: null, sprintId: openSprint }).where(here);
 }
 
+/**
+ * Makes the board what the change says, and answers with the id of each status in the order given.
+ * The caller locks the project, checks who is asking and which version they saw, and raises the
+ * version, so one save raises it once whatever else it changes.
+ */
+export async function applyBoard(tx: Tx, ctx: Ctx, project: FoundProject, body: BoardChange) {
+  const before = await tx
+    .select()
+    .from(statuses)
+    .where(eq(statuses.projectId, project.id))
+    .orderBy(asc(statuses.position), asc(statuses.id));
+  const beforeColumns = await readColumns(tx, project.id);
+  const plan = check(body, before);
+  const was = {
+    statuses: before.map(({ name, category }) => ({ name, category })),
+    columns: beforeColumns.map(({ name, minCards, maxCards }) => ({ name, minCards, maxCards })),
+  };
+
+  // Columns first, because a status points at one.
+  const columnIds: string[] = [];
+  for (const [place, column] of plan.columns.entries()) {
+    const values = {
+      name: column.name,
+      position: place,
+      minCards: column.minCards,
+      maxCards: column.maxCards,
+    };
+    if (column.id && beforeColumns.some((old) => old.id === column.id)) {
+      await tx.update(boardColumns).set(values).where(eq(boardColumns.id, column.id));
+      columnIds.push(column.id);
+    } else {
+      const [made] = await tx
+        .insert(boardColumns)
+        .values({ workspaceId: ctx.workspaceId, projectId: project.id, ...values })
+        .returning({ id: boardColumns.id });
+      columnIds.push(made!.id);
+    }
+  }
+
+  // Names are unique whatever their capitals, so two statuses can't swap names in one step. One that
+  // is being removed gives its name up too, because a new status may take it.
+  await tx
+    .update(statuses)
+    .set({ name: sql`'~' || ${statuses.id}::text` })
+    .where(eq(statuses.projectId, project.id));
+  const statusIds: string[] = [];
+  const categoryChanged: { id: string; category: 'todo' | 'active' | 'done' }[] = [];
+  for (const [place, status] of plan.keep.entries()) {
+    const column = plan.columnOf[place];
+    const values = {
+      name: status.name,
+      category: status.category,
+      position: place,
+      columnId: column === undefined ? null : columnIds[column]!,
+    };
+    if (status.id) {
+      await tx.update(statuses).set(values).where(eq(statuses.id, status.id));
+      statusIds.push(status.id);
+      const old = before.find((row) => row.id === status.id)!;
+      if (old.category !== status.category) {
+        categoryChanged.push({ id: status.id, category: status.category });
+      }
+    } else {
+      const [made] = await tx
+        .insert(statuses)
+        .values({ workspaceId: ctx.workspaceId, projectId: project.id, ...values })
+        .returning({ id: statuses.id });
+      statusIds.push(made!.id);
+    }
+  }
+
+  // Removed statuses hand their issues over, then go.
+  let moved = 0;
+  for (const gone of plan.removed) {
+    const target = plan.keep[gone.moveTo]!;
+    moved += await moveIssues(tx, ctx, project, gone.status, {
+      id: statusIds[gone.moveTo]!,
+      name: target.name,
+      category: target.category,
+    });
+  }
+  if (plan.removed.length > 0) {
+    const gone = plan.removed.map((row) => row.status.id);
+    // A move can't point at a status that has left, so the workflow loses those moves.
+    await tx
+      .delete(workflowTransitions)
+      .where(
+        and(
+          eq(workflowTransitions.projectId, project.id),
+          or(
+            inArray(workflowTransitions.toStatusId, gone),
+            inArray(workflowTransitions.fromStatusId, gone),
+          ),
+        ),
+      );
+    await tx.delete(statuses).where(inArray(statuses.id, gone));
+  }
+  for (const changed of categoryChanged) {
+    await applyCategory(tx, project, changed.id, changed.category);
+  }
+  // A column nobody kept goes. It never changes an issue.
+  await tx
+    .delete(boardColumns)
+    .where(
+      columnIds.length > 0
+        ? and(eq(boardColumns.projectId, project.id), notInArray(boardColumns.id, columnIds))
+        : eq(boardColumns.projectId, project.id),
+    );
+
+  const now = {
+    statuses: plan.keep.map(({ name, category }) => ({ name, category })),
+    columns: plan.columns.map(({ name, minCards, maxCards }) => ({ name, minCards, maxCards })),
+  };
+  await record(tx, ctx, {
+    projectId: project.id,
+    action: 'board.changed',
+    field: 'board',
+    oldValue: was,
+    newValue: { ...now, issuesMoved: moved },
+  });
+  // Points finished can change when a category does, or when issues move to another status.
+  if (moved > 0 || categoryChanged.length > 0) await saveToday(tx, project.id);
+  return statusIds;
+}
+
+/** Two names the check lets through can still be one name to the database. */
+export function sayNameTaken(error: unknown): never {
+  if (brokenUniqueRule(error) === 'statuses_project_name') {
+    throw invalid({ statuses: 'Two statuses would have the same name. Use one name once.' });
+  }
+  throw error;
+}
+
 export async function saveBoardSettings(ctx: Ctx, key: string, body: Body) {
   return withWorkspace(ctx, async (tx) => {
     // The lock is what stops a card landing in a status while it is being removed.
@@ -246,139 +384,12 @@ export async function saveBoardSettings(ctx: Ctx, key: string, body: Body) {
         { settingsVersion: project.settingsVersion },
       );
     }
-    const before = await tx
-      .select()
-      .from(statuses)
-      .where(eq(statuses.projectId, project.id))
-      .orderBy(asc(statuses.position), asc(statuses.id));
-    const beforeColumns = await readColumns(tx, project.id);
-    const plan = check(body, before);
-    const was = {
-      statuses: before.map(({ name, category }) => ({ name, category })),
-      columns: beforeColumns.map(({ name, minCards, maxCards }) => ({ name, minCards, maxCards })),
-    };
-
-    // Columns first, because a status points at one.
-    const columnIds: string[] = [];
-    for (const [place, column] of plan.columns.entries()) {
-      const values = {
-        name: column.name,
-        position: place,
-        minCards: column.minCards,
-        maxCards: column.maxCards,
-      };
-      if (column.id && beforeColumns.some((old) => old.id === column.id)) {
-        await tx.update(boardColumns).set(values).where(eq(boardColumns.id, column.id));
-        columnIds.push(column.id);
-      } else {
-        const [made] = await tx
-          .insert(boardColumns)
-          .values({ workspaceId: ctx.workspaceId, projectId: project.id, ...values })
-          .returning({ id: boardColumns.id });
-        columnIds.push(made!.id);
-      }
-    }
-
-    // Names are unique whatever their capitals, so two statuses can't swap names in one step.
-    const kept = plan.keep.filter((status) => status.id !== null);
-    if (kept.length > 0) {
-      await tx
-        .update(statuses)
-        .set({ name: sql`'~' || ${statuses.id}::text` })
-        .where(
-          inArray(
-            statuses.id,
-            kept.map((status) => status.id!),
-          ),
-        );
-    }
-    const statusIds: string[] = [];
-    const categoryChanged: { id: string; category: 'todo' | 'active' | 'done' }[] = [];
-    for (const [place, status] of plan.keep.entries()) {
-      const column = plan.columnOf[place];
-      const values = {
-        name: status.name,
-        category: status.category,
-        position: place,
-        columnId: column === undefined ? null : columnIds[column]!,
-      };
-      if (status.id) {
-        await tx.update(statuses).set(values).where(eq(statuses.id, status.id));
-        statusIds.push(status.id);
-        const old = before.find((row) => row.id === status.id)!;
-        if (old.category !== status.category) {
-          categoryChanged.push({ id: status.id, category: status.category });
-        }
-      } else {
-        const [made] = await tx
-          .insert(statuses)
-          .values({ workspaceId: ctx.workspaceId, projectId: project.id, ...values })
-          .returning({ id: statuses.id });
-        statusIds.push(made!.id);
-      }
-    }
-
-    // Removed statuses hand their issues over, then go.
-    let moved = 0;
-    for (const gone of plan.removed) {
-      const target = plan.keep[gone.moveTo]!;
-      moved += await moveIssues(tx, ctx, project, gone.status, {
-        id: statusIds[gone.moveTo]!,
-        name: target.name,
-        category: target.category,
-      });
-    }
-    if (plan.removed.length > 0) {
-      const gone = plan.removed.map((row) => row.status.id);
-      // A move can't point at a status that has left, so the workflow loses those moves.
-      await tx
-        .delete(workflowTransitions)
-        .where(
-          and(
-            eq(workflowTransitions.projectId, project.id),
-            or(
-              inArray(workflowTransitions.toStatusId, gone),
-              inArray(workflowTransitions.fromStatusId, gone),
-            ),
-          ),
-        );
-      await tx.delete(statuses).where(inArray(statuses.id, gone));
-    }
-    for (const changed of categoryChanged) {
-      await applyCategory(tx, project, changed.id, changed.category);
-    }
-    // A column nobody kept goes. It never changes an issue.
-    await tx
-      .delete(boardColumns)
-      .where(
-        columnIds.length > 0
-          ? and(eq(boardColumns.projectId, project.id), notInArray(boardColumns.id, columnIds))
-          : eq(boardColumns.projectId, project.id),
-      );
-
+    await applyBoard(tx, ctx, project, body);
     const [saved] = await tx
       .update(projects)
       .set({ settingsVersion: project.settingsVersion + 1 })
       .where(eq(projects.id, project.id))
       .returning();
-    const now = {
-      statuses: plan.keep.map(({ name, category }) => ({ name, category })),
-      columns: plan.columns.map(({ name, minCards, maxCards }) => ({ name, minCards, maxCards })),
-    };
-    await record(tx, ctx, {
-      projectId: project.id,
-      action: 'board.changed',
-      field: 'board',
-      oldValue: was,
-      newValue: { ...now, issuesMoved: moved },
-    });
-    // Points finished can change when a category does, or when issues move to another status.
-    if (moved > 0 || categoryChanged.length > 0) await saveToday(tx, project.id);
     return describe(tx, { ...project, ...saved! });
-  }).catch((error: unknown) => {
-    if (brokenUniqueRule(error) === 'statuses_project_name') {
-      throw invalid({ statuses: 'Two statuses would have the same name. Use one name once.' });
-    }
-    throw error;
-  });
+  }).catch(sayNameTaken);
 }

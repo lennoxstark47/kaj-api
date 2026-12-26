@@ -4727,12 +4727,44 @@
                               "active",
                               "done"
                             ]
+                          },
+                          "x": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "y": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "issues": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "category"
+                          "category",
+                          "x",
+                          "y",
+                          "issues"
                         ],
                         "additionalProperties": false
                       }
@@ -4742,6 +4774,12 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "fromStatusId": {
                             "anyOf": [
                               {
@@ -4785,6 +4823,7 @@
                           }
                         },
                         "required": [
+                          "name",
                           "fromStatusId",
                           "toStatusId",
                           "who",
@@ -4898,6 +4937,19 @@
                     "items": {
                       "type": "object",
                       "properties": {
+                        "name": {
+                          "default": null,
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "fromStatusId": {
                           "default": null,
                           "anyOf": [
@@ -4947,6 +4999,93 @@
                       },
                       "required": [
                         "toStatusId"
+                      ]
+                    }
+                  },
+                  "statuses": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "isNew": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
+                        },
+                        "category": {
+                          "type": "string",
+                          "enum": [
+                            "todo",
+                            "active",
+                            "done"
+                          ]
+                        },
+                        "x": {
+                          "default": null,
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "y": {
+                          "default": null,
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "category"
+                      ]
+                    }
+                  },
+                  "removed": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "moveTo": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "moveTo"
                       ]
                     }
                   }
@@ -4999,12 +5138,44 @@
                               "active",
                               "done"
                             ]
+                          },
+                          "x": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "y": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "issues": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "category"
+                          "category",
+                          "x",
+                          "y",
+                          "issues"
                         ],
                         "additionalProperties": false
                       }
@@ -5014,6 +5185,12 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "fromStatusId": {
                             "anyOf": [
                               {
@@ -5057,6 +5234,7 @@
                           }
                         },
                         "required": [
+                          "name",
                           "fromStatusId",
                           "toStatusId",
                           "who",
@@ -8722,6 +8900,12 @@
                           "name": {
                             "type": "string"
                           },
+                          "move": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "allowed": {
                             "type": "boolean"
                           },
@@ -8756,6 +8940,7 @@
                         "required": [
                           "statusId",
                           "name",
+                          "move",
                           "allowed",
                           "reason",
                           "short",
@@ -10106,6 +10291,12 @@
                           "name": {
                             "type": "string"
                           },
+                          "move": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "allowed": {
                             "type": "boolean"
                           },
@@ -10140,6 +10331,7 @@
                         "required": [
                           "statusId",
                           "name",
+                          "move",
                           "allowed",
                           "reason",
                           "short",
@@ -11024,6 +11216,12 @@
                           "name": {
                             "type": "string"
                           },
+                          "move": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "allowed": {
                             "type": "boolean"
                           },
@@ -11058,6 +11256,7 @@
                         "required": [
                           "statusId",
                           "name",
+                          "move",
                           "allowed",
                           "reason",
                           "short",
@@ -11856,6 +12055,12 @@
                           "name": {
                             "type": "string"
                           },
+                          "move": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "allowed": {
                             "type": "boolean"
                           },
@@ -11890,6 +12095,7 @@
                         "required": [
                           "statusId",
                           "name",
+                          "move",
                           "allowed",
                           "reason",
                           "short",
@@ -12643,6 +12849,12 @@
                           "name": {
                             "type": "string"
                           },
+                          "move": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "allowed": {
                             "type": "boolean"
                           },
@@ -12677,6 +12889,7 @@
                         "required": [
                           "statusId",
                           "name",
+                          "move",
                           "allowed",
                           "reason",
                           "short",
@@ -13430,6 +13643,12 @@
                           "name": {
                             "type": "string"
                           },
+                          "move": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "allowed": {
                             "type": "boolean"
                           },
@@ -13464,6 +13683,7 @@
                         "required": [
                           "statusId",
                           "name",
+                          "move",
                           "allowed",
                           "reason",
                           "short",
@@ -14892,6 +15112,12 @@
                           "name": {
                             "type": "string"
                           },
+                          "move": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "allowed": {
                             "type": "boolean"
                           },
@@ -14926,6 +15152,7 @@
                         "required": [
                           "statusId",
                           "name",
+                          "move",
                           "allowed",
                           "reason",
                           "short",

@@ -6,6 +6,13 @@ import { withWorkspace, type Tx } from '../db/client.js';
 import { issues, projects, statuses, workflowTransitions } from '../db/schema.js';
 import { record } from './activity.js';
 import type { Ctx } from './context.js';
+import {
+  applyBoard,
+  readColumns,
+  readStatuses,
+  sayNameTaken,
+  type BoardChange,
+} from './board-settings.js';
 import { conflict, forbidden, invalid } from './errors.js';
 import { can, requirePermission } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
@@ -13,8 +20,8 @@ import { findProject, type FoundProject } from './projects.js';
 /*
  * One place decides whether an issue may move. The board, the issue page, batches, Claude and, from
  * phase 9, automation rules all change a status through changeStatus, which asks this file first.
- * Nothing else may write status_id, apart from removing a status in the board settings, which moves
- * its issues without asking.
+ * Nothing else may write status_id, apart from removing a status, here or in the board settings,
+ * which moves its issues without asking.
  */
 
 export type StatusHere = { id: string; name: string; category: 'todo' | 'active' | 'done' };
@@ -47,6 +54,7 @@ const whoNames = {
 } as const;
 
 type Transition = {
+  name: string | null;
   fromStatusId: string | null;
   toStatusId: string;
   who: 'anyone' | 'assignee' | 'managers';
@@ -65,6 +73,7 @@ export async function readWorkflow(tx: Tx, project: FoundProject) {
   if (project.workflow === 'open') return [];
   return tx
     .select({
+      name: workflowTransitions.name,
       fromStatusId: workflowTransitions.fromStatusId,
       toStatusId: workflowTransitions.toStatusId,
       who: workflowTransitions.who,
@@ -241,6 +250,7 @@ export async function movesFor(
     moves.push({
       statusId: to.id,
       name: to.name,
+      move: moveFor(workflow, from.id, to.id)?.name ?? null,
       allowed: refusal === undefined,
       reason: refusal?.message ?? null,
       short: refusal?.short ?? null,
@@ -285,17 +295,14 @@ export function requireStart(project: FoundProject, status: StatusHere, all: Sta
 type SaveBody = z.infer<typeof saveWorkflowBody>;
 
 async function describeWorkflow(tx: Tx, project: FoundProject) {
-  const all = await tx
-    .select({ id: statuses.id, name: statuses.name, category: statuses.category })
-    .from(statuses)
-    .where(eq(statuses.projectId, project.id))
-    .orderBy(asc(statuses.position));
+  const all = await readStatuses(tx, project.id);
   // In board order, "any status" last, so the list reads the way the board does. Rows written in
   // one statement share a time, so ordering by when they were made would be no order at all.
   const from = alias(statuses, 'from_status');
   const to = alias(statuses, 'to_status');
   const moves = await tx
     .select({
+      name: workflowTransitions.name,
       fromStatusId: workflowTransitions.fromStatusId,
       toStatusId: workflowTransitions.toStatusId,
       who: workflowTransitions.who,
@@ -326,7 +333,181 @@ export async function getWorkflow(ctx: Ctx, key: string) {
   });
 }
 
-/** Replaces the workflow and every move it allows. Issues never move because of a save. */
+type Before = Awaited<ReturnType<typeof describeWorkflow>>;
+type SentStatus = NonNullable<SaveBody['statuses']>[number];
+
+/**
+ * The statuses this save keeps or makes, checked against the ones that are there. The rest of what
+ * could be wrong with them, such as two with one name, is checked by applyBoard.
+ */
+function checkStatuses(before: Before, sent: SentStatus[]) {
+  const known = new Set(before.statuses.map((status) => status.id));
+  const seen = new Set<string>();
+  for (const status of sent) {
+    if (seen.has(status.id)) throw invalid({ statuses: 'A status is listed twice.' });
+    seen.add(status.id);
+    if (status.isNew && known.has(status.id)) {
+      throw invalid({ statuses: `${status.name} is sent as new, but it is already here.` });
+    }
+    if (!status.isNew && !known.has(status.id)) {
+      throw invalid({ statuses: 'A status in this project has gone.' });
+    }
+  }
+}
+
+/** Whether the statuses themselves change, and not only where they are drawn. */
+function statusesChange(before: Before, sent: SentStatus[], removed: SaveBody['removed']) {
+  if (removed.length > 0 || sent.length !== before.statuses.length) return true;
+  return sent.some((status) => {
+    const old = before.statuses.find((row) => row.id === status.id);
+    return !old || old.name !== status.name || old.category !== status.category;
+  });
+}
+
+const categories = ['todo', 'active', 'done'] as const;
+const mostColumns = 20;
+
+/**
+ * Column names once each column in "wanted" has its new one. A name that another column has is not
+ * taken: that column keeps the name it had, which can stand in the way of another, so look again.
+ */
+function renamed(names: string[], wanted: Map<number, string>) {
+  const taken = new Map(wanted);
+  for (;;) {
+    const next = names.map((name, at) => taken.get(at) ?? name);
+    const lower = next.map((name) => name.toLowerCase());
+    const clash = [...taken.keys()].find((at) =>
+      lower.some((name, other) => other !== at && name === lower[at]),
+    );
+    if (clash === undefined) return next;
+    taken.delete(clash);
+  }
+}
+
+/**
+ * The board with the statuses of this save on it. A new status gets a column of its own, named after
+ * it: after the last column with a status of its category, or of an earlier one, or first. It joins a
+ * column that already has its name, and an existing column when the board is full. A column that
+ * holds one status and has its name follows it: it is renamed with it, and goes with it. Any other
+ * column was shaped by hand, so it stays as it is. Answers with the statuses in board order as well,
+ * because the ids that come back are in that order.
+ */
+async function boardWith(
+  tx: Tx,
+  project: FoundProject,
+  sent: SentStatus[],
+  removed: SaveBody['removed'],
+): Promise<{ order: SentStatus[]; change: BoardChange }> {
+  const now = await readStatuses(tx, project.id);
+  const byId = new Map(sent.map((status) => [status.id, status]));
+  const kept = now.flatMap((row) => {
+    const status = byId.get(row.id);
+    return status ? [{ status, columnId: row.columnId }] : [];
+  });
+  const newNames = new Set(sent.filter((s) => s.isNew).map((s) => s.name.toLowerCase()));
+  const before = (await readColumns(tx, project.id)).map((column) => {
+    const [only, ...more] = now.filter((row) => row.columnId === column.id);
+    const own = more.length === 0 && only?.name.toLowerCase() === column.name.toLowerCase();
+    return { column, own: own ? only : undefined };
+  });
+  const names = renamed(
+    before.map(({ column }) => column.name),
+    new Map(
+      before.flatMap(({ own }, at) => {
+        const status = own && byId.get(own.id);
+        return status && status.name !== own.name ? [[at, status.name] as const] : [];
+      }),
+    ),
+  );
+  const columns: (Omit<BoardChange['columns'][number], 'statuses'> & { holds: SentStatus[] })[] =
+    before.flatMap(({ column, own }, at) => {
+      // Its status goes, unless a new one takes the name and so the column.
+      if (own && !byId.has(own.id) && !newNames.has(column.name.toLowerCase())) return [];
+      return [
+        {
+          ...column,
+          name: names[at]!,
+          holds: kept.filter((row) => row.columnId === column.id).map((row) => row.status),
+        },
+      ];
+    });
+  const off = kept.filter((row) => row.columnId === null).map((row) => row.status);
+
+  const lastWith = (wanted: readonly SentStatus['category'][]) =>
+    columns.findLastIndex((column) =>
+      column.holds.some((status) => wanted.includes(status.category)),
+    );
+  for (const status of sent) {
+    if (!status.isNew) continue;
+    const named = columns.find((column) => column.name.toLowerCase() === status.name.toLowerCase());
+    const same = lastWith([status.category]);
+    if (named) {
+      named.holds.push(status);
+    } else if (columns.length >= mostColumns) {
+      // Nothing of its category is on the board when "same" is -1, which is also the last column.
+      columns.at(same)!.holds.push(status);
+    } else {
+      const earlier = categories.slice(0, categories.indexOf(status.category));
+      const after = same >= 0 ? same : lastWith(earlier);
+      columns.splice(after + 1, 0, {
+        id: null,
+        name: status.name,
+        minCards: null,
+        maxCards: null,
+        holds: [status],
+      });
+    }
+  }
+
+  const order = [...columns.flatMap((column) => column.holds), ...off];
+  const placeOf = (id: string) => order.findIndex((status) => status.id === id);
+  return {
+    order,
+    change: {
+      statuses: order.map(({ id, isNew, name, category }) => ({
+        id: isNew ? null : id,
+        name,
+        category,
+      })),
+      columns: columns.map(({ holds, ...column }) => ({
+        ...column,
+        statuses: holds.map((status) => placeOf(status.id)),
+      })),
+      removed: removed.map((gone) => {
+        const moveTo = placeOf(gone.moveTo);
+        if (moveTo < 0) {
+          throw invalid({ removed: 'Choose where the issues of a removed status go.' });
+        }
+        return { id: gone.id, moveTo };
+      }),
+    },
+  };
+}
+
+/** The same moves, whatever order they come in. */
+function sameMoves(a: SaveBody['moves'], b: SaveBody['moves']) {
+  const asText = (moves: SaveBody['moves']) =>
+    moves
+      .map((move) =>
+        JSON.stringify([
+          move.fromStatusId,
+          move.toStatusId,
+          move.name,
+          move.who,
+          [...move.requiredFields].sort(),
+          move.subtasksDone,
+        ]),
+      )
+      .sort()
+      .join('\n');
+  return asText(a) === asText(b);
+}
+
+/**
+ * Replaces the workflow and every move it allows. With "statuses" it also adds, renames and removes
+ * statuses and keeps where each is drawn, all in one transaction, so a refused save changes nothing.
+ * Issues move only when their status is removed.
+ */
 export async function saveWorkflow(ctx: Ctx, key: string, body: SaveBody) {
   return withWorkspace(ctx, async (tx) => {
     const project = await findProject(tx, ctx, key, { lock: true });
@@ -342,22 +523,56 @@ export async function saveWorkflow(ctx: Ctx, key: string, body: SaveBody) {
       );
     }
     const before = await describeWorkflow(tx, project);
-    const here = new Set(before.statuses.map((status) => status.id));
+    if (body.statuses) checkStatuses(before, body.statuses);
+    const here = new Set((body.statuses ?? before.statuses).map((status) => status.id));
     for (const move of body.moves) {
       const ends = [move.fromStatusId, move.toStatusId].filter((end) => end !== null);
-      if (ends.some((end) => !here.has(end))) {
-        throw invalid({ moves: `Choose statuses in ${project.name}` });
+      const lost = ends.find((end) => !here.has(end));
+      if (lost === undefined) continue;
+      const gone = before.statuses.find((status) => status.id === lost);
+      throw invalid({
+        moves: gone
+          ? `A move still uses ${gone.name}, which isn't kept.`
+          : `Choose statuses in ${project.name}`,
+      });
+    }
+
+    // Moves first, because they point at statuses that may go.
+    await tx.delete(workflowTransitions).where(eq(workflowTransitions.projectId, project.id));
+
+    /** The real id of each new status, by the id its sender made up. That one is never stored. */
+    const madeIds = new Map<string, string>();
+    const realId = (id: string) => madeIds.get(id) ?? id;
+    let boardChanged = false;
+    let placesChanged = false;
+    if (body.statuses) {
+      boardChanged = statusesChange(before, body.statuses, body.removed);
+      if (boardChanged) {
+        const { order, change } = await boardWith(tx, project, body.statuses, body.removed);
+        const ids = await applyBoard(tx, ctx, project, change);
+        order.forEach((status, place) => {
+          if (status.isNew) madeIds.set(status.id, ids[place]!);
+        });
+      }
+      for (const status of body.statuses) {
+        const old = before.statuses.find((row) => row.id === status.id);
+        if ((old?.x ?? null) === status.x && (old?.y ?? null) === status.y) continue;
+        placesChanged = true;
+        await tx
+          .update(statuses)
+          .set({ canvasX: status.x, canvasY: status.y })
+          .where(eq(statuses.id, realId(status.id)));
       }
     }
 
-    await tx.delete(workflowTransitions).where(eq(workflowTransitions.projectId, project.id));
     if (body.moves.length > 0) {
       await tx.insert(workflowTransitions).values(
         body.moves.map((move) => ({
           workspaceId: ctx.workspaceId,
           projectId: project.id,
-          fromStatusId: move.fromStatusId,
-          toStatusId: move.toStatusId,
+          name: move.name,
+          fromStatusId: move.fromStatusId === null ? null : realId(move.fromStatusId),
+          toStatusId: realId(move.toStatusId),
           who: move.who,
           requiredFields: move.requiredFields,
           subtasksDone: move.subtasksDone,
@@ -370,25 +585,37 @@ export async function saveWorkflow(ctx: Ctx, key: string, body: SaveBody) {
       .where(eq(projects.id, project.id))
       .returning();
 
-    const name = (id: string | null) =>
-      id === null ? 'Any status' : (before.statuses.find((status) => status.id === id)?.name ?? '');
-    const shown = (moves: SaveBody['moves']) =>
-      moves.map((move) => ({
+    const shown = (moves: SaveBody['moves'], all: { id: string; name: string }[]) => {
+      const name = (id: string | null) =>
+        id === null ? 'Any status' : (all.find((status) => status.id === id)?.name ?? '');
+      return moves.map((move) => ({
+        name: move.name,
         from: name(move.fromStatusId),
         to: name(move.toStatusId),
         who: move.who,
         requiredFields: move.requiredFields,
         subtasksDone: move.subtasksDone,
       }));
+    };
+    // Where things are drawn is no news in itself, so history says only that the drawing changed.
+    const arranged =
+      placesChanged &&
+      !boardChanged &&
+      before.workflow === body.workflow &&
+      sameMoves(before.moves, body.moves);
     await record(tx, ctx, {
       projectId: project.id,
       action: 'workflow.changed',
       field: 'workflow',
-      oldValue: { workflow: before.workflow, moves: shown(before.moves) },
-      newValue: { workflow: body.workflow, moves: shown(body.moves) },
+      oldValue: { workflow: before.workflow, moves: shown(before.moves, before.statuses) },
+      newValue: {
+        workflow: body.workflow,
+        moves: shown(body.moves, body.statuses ?? before.statuses),
+        ...(arranged && { arranged: true }),
+      },
     });
     return describeWorkflow(tx, { ...project, ...saved! });
-  });
+  }).catch(sayNameTaken);
 }
 
 /**
@@ -403,6 +630,7 @@ export async function getWorkflowShape(ctx: Ctx, key: string) {
     const name = (id: string | null) =>
       id === null ? 'Any status' : (all.find((status) => status.id === id)?.name ?? '');
     return moves.map((move) => ({
+      name: move.name,
       from: name(move.fromStatusId),
       to: name(move.toStatusId),
       who: move.who,

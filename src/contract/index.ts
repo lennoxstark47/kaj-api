@@ -264,7 +264,12 @@ export const updateProjectBody = z
 export const projectMemberBody = z.object({ role: projectRole });
 
 /* The board's shape: statuses, the columns that show them, and where removed issues go. */
-const boardName = z.string().trim().min(1, 'Enter a name').max(40, 'Use 40 characters or fewer');
+const boardName = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name')
+  .max(40, 'Use 40 characters or fewer')
+  .refine(storable, 'Remove the hidden character');
 const cardLimit = z.int().min(1, 'Use 1 or more').max(999, 'Use 999 or fewer').nullable();
 /** A place in the statuses sent with it, so a status that doesn't exist yet can be pointed at. */
 const statusPlace = z.int().min(0);
@@ -334,7 +339,18 @@ export const boardSettings = z.object({
 /** The parts of one move in a restricted workflow. */
 export const moveWho = z.enum(['anyone', 'assignee', 'managers']);
 export const moveField = z.enum(['assignee', 'points', 'estimate', 'due', 'description']);
+/** What people call a move, such as "Start work". Empty when it has no name. */
+const moveName = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name, or leave it out')
+  .max(40, 'Use 40 characters or fewer')
+  .refine(storable, 'Remove the hidden character')
+  .nullable();
+/** A place on the canvas. Both parts are empty for a status that was never placed. */
+const canvasPlace = z.int().min(-100_000).max(100_000).nullable();
 const moveShape = {
+  name: moveName.default(null),
   /** Empty for "any status". */
   fromStatusId: id.nullable().default(null),
   toStatusId: id,
@@ -349,7 +365,47 @@ export const saveWorkflowBody = z
     workflow: z.enum(['open', 'restricted']),
     /** Replaces every move. Kept while the workflow is open, so turning it back on loses nothing. */
     moves: z.array(z.object(moveShape)).max(200, 'Use 200 moves or fewer').default([]),
+    /**
+     * Every status the project keeps, with its place on the canvas. Leave it out to change only the
+     * moves. The order means nothing here: the board settings decide it. A new status has isNew and
+     * an id made up by the sender, which only this request uses, so its moves can point at it.
+     */
+    statuses: z
+      .array(
+        z.object({
+          id,
+          isNew: z.boolean().default(false),
+          name: boardName,
+          category: statusCategory,
+          x: canvasPlace.default(null),
+          y: canvasPlace.default(null),
+        }),
+      )
+      .min(1, 'Keep at least one status')
+      .max(20, 'Use 20 statuses or fewer')
+      .optional(),
+    /** Statuses that go, and the kept or new status where their issues land. */
+    removed: z
+      .array(z.object({ id, moveTo: id }))
+      .max(20)
+      .default([]),
   })
+  .refine(
+    (body) => !body.statuses || body.statuses.some((status) => status.category === 'todo'),
+    'Keep at least one To do status',
+  )
+  .refine(
+    (body) => !body.statuses || body.statuses.some((status) => status.category === 'done'),
+    'Keep at least one Done status',
+  )
+  .refine(
+    (body) => !body.statuses || body.statuses.every((s) => (s.x === null) === (s.y === null)),
+    'A place on the canvas needs both x and y',
+  )
+  .refine(
+    (body) => body.statuses !== undefined || body.removed.length === 0,
+    'Send every status when you remove one',
+  )
   .refine(
     (body) => body.workflow === 'open' || body.moves.length > 0,
     'A restricted workflow needs at least one move',
@@ -367,9 +423,21 @@ export const saveWorkflowBody = z
 export const workflowSettings = z.object({
   settingsVersion: z.int(),
   workflow: z.enum(['open', 'restricted']),
-  statuses: z.array(z.object({ id, name: z.string(), category: statusCategory })),
+  statuses: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      category: statusCategory,
+      /** Its place on the canvas. Both are empty until someone saves the drawing. */
+      x: z.int().nullable(),
+      y: z.int().nullable(),
+      /** Issues in it, archived ones included. */
+      issues: z.int(),
+    }),
+  ),
   moves: z.array(
     z.object({
+      name: z.string().nullable(),
       fromStatusId: id.nullable(),
       toStatusId: id,
       who: moveWho,
@@ -686,6 +754,8 @@ export const board = z.object({
 export const moveChoice = z.object({
   statusId: id,
   name: z.string(),
+  /** What the project calls the move that leads there, if it has a name. */
+  move: z.string().nullable(),
   allowed: z.boolean(),
   /** Empty when it is allowed. */
   reason: z.string().nullable(),
