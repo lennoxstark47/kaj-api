@@ -331,6 +331,53 @@ export const boardSettings = z.object({
     }),
   ),
 });
+/** The parts of one move in a restricted workflow. */
+export const moveWho = z.enum(['anyone', 'assignee', 'managers']);
+export const moveField = z.enum(['assignee', 'points', 'estimate', 'due', 'description']);
+const moveShape = {
+  /** Empty for "any status". */
+  fromStatusId: id.nullable().default(null),
+  toStatusId: id,
+  who: moveWho.default('anyone'),
+  requiredFields: z.array(moveField).max(5).default([]),
+  subtasksDone: z.boolean().default(false),
+};
+export const saveWorkflowBody = z
+  .object({
+    /** From the last read. If someone else saved first, nothing is changed. */
+    settingsVersion: z.int(),
+    workflow: z.enum(['open', 'restricted']),
+    /** Replaces every move. Kept while the workflow is open, so turning it back on loses nothing. */
+    moves: z.array(z.object(moveShape)).max(200, 'Use 200 moves or fewer').default([]),
+  })
+  .refine(
+    (body) => body.workflow === 'open' || body.moves.length > 0,
+    'A restricted workflow needs at least one move',
+  )
+  .refine(
+    (body) => body.moves.every((move) => move.fromStatusId !== move.toStatusId),
+    "A move can't lead to the status it starts from",
+  )
+  .refine((body) => {
+    const seen = new Set(
+      body.moves.map((move) => `${move.fromStatusId ?? 'any'}>${move.toStatusId}`),
+    );
+    return seen.size === body.moves.length;
+  }, 'The same move is in the list twice');
+export const workflowSettings = z.object({
+  settingsVersion: z.int(),
+  workflow: z.enum(['open', 'restricted']),
+  statuses: z.array(z.object({ id, name: z.string(), category: statusCategory })),
+  moves: z.array(
+    z.object({
+      fromStatusId: id.nullable(),
+      toStatusId: id,
+      who: moveWho,
+      requiredFields: z.array(moveField),
+      subtasksDone: z.boolean(),
+    }),
+  ),
+});
 export const updateWorkspaceBody = z.object({ mcpEnabled: z.boolean() });
 export const createTokenBody = z.object({
   name: z.string().trim().min(1, 'Enter a name').max(60, 'Use 60 characters or fewer'),
@@ -625,10 +672,30 @@ export const board = z.object({
   ),
   /** Issues in statuses that aren't on this board. They still show in lists and search. */
   offBoard: z.int(),
+  /** Open: a card may go anywhere. Restricted: only where "moves" says. */
+  workflow: z.enum(['open', 'restricted']),
+  /**
+   * Where a card in each status may be dropped, so the board can dim the rest while one is
+   * dragged. Empty while the workflow is open, where everything is allowed.
+   */
+  moves: z.array(z.object({ fromStatusId: id, toStatusIds: z.array(id) })),
+});
+/** Where an issue may go, and why not where it can't. Phase 8. */
+export const moveChoice = z.object({
+  statusId: id,
+  name: z.string(),
+  allowed: z.boolean(),
+  /** Empty when it is allowed. */
+  reason: z.string().nullable(),
+  /** The same in a few words, for a menu. */
+  short: z.string().nullable(),
+  why: z.enum(['not_allowed', 'not_ready', 'not_you']).nullable(),
 });
 export const issue = z.object({
   id,
   key: z.string(),
+  /** Every other status, with whether this person may move the issue there now. */
+  moves: z.array(moveChoice),
   project: z.object({ key: z.string(), name: z.string() }),
   type: issueType,
   title: z.string(),

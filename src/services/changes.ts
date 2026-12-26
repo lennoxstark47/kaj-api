@@ -95,7 +95,7 @@ const kinds = {
     inArray(activity.action, ['project.renamed', 'project.time_settings']),
     sql`split_part(${activity.action}, '.', 1) in ('member', 'development')`,
     inArray(activity.action, ['sprint.updated', 'sprint.started', 'sprint.completed']),
-    eq(activity.action, 'board.changed'),
+    inArray(activity.action, ['board.changed', 'workflow.changed']),
   ),
   comments: sql`${activity.action} like 'comment.%'`,
   archived: sql`split_part(${activity.action}, '.', 2) in ('archived', 'restored')`,

@@ -12,6 +12,7 @@ import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
 import * as time from '../services/time.js';
+import * as workflow from '../services/workflow.js';
 import type { SprintSummary } from '../services/sprint-views.js';
 import type { Ctx } from '../services/context.js';
 import { tool, type Tool } from './tool.js';
@@ -297,6 +298,20 @@ const getProject = tool({
       .describe(
         'The columns of the board, left to right, with the statuses each one shows. A status in none of them is not on the board. Card limits are a warning for the team, never a rule',
       ),
+    workflow: z
+      .array(
+        z.object({
+          from: z.string().describe('A status name, or "Any status"'),
+          to: z.string(),
+          who: c.moveWho,
+          must_be_filled_in: z.array(c.moveField),
+          subtasks_done: z.boolean(),
+        }),
+      )
+      .nullable()
+      .describe(
+        "How work may move. null means the project allows any status to any other. Otherwise only these moves are allowed, and the most exact one wins. You can't change it: a project manager does, in the web app",
+      ),
     epics: z.array(z.object({ key: z.string(), title: z.string() })),
     labels: z.array(z.string()),
     members: z.array(z.object({ name: z.string(), role: c.projectRole })),
@@ -306,12 +321,13 @@ const getProject = tool({
   }),
   run: async (ctx, input) => {
     const key = await projects.resolveProjectKey(ctx, input.project);
-    const [found, counts, members, active, board] = await Promise.all([
+    const [found, counts, members, active, board, flow] = await Promise.all([
       projects.getProject(ctx, key),
       search.countByStatus(ctx, key),
       projectMembers.listProjectMembers(ctx, key),
       sprints.listSprints(ctx, key, 'active'),
       boardSettings.getBoardShape(ctx, key),
+      workflow.getWorkflowShape(ctx, key),
     ]);
     return {
       key: found.key,
@@ -321,6 +337,7 @@ const getProject = tool({
       your_role: found.role,
       statuses: counts,
       board,
+      workflow: flow,
       epics: found.epics,
       labels: found.labels,
       members: members.map((member) => ({ name: member.name, role: member.role })),
@@ -498,6 +515,11 @@ const getIssue = tool({
       )
       .optional()
       .describe('Newest first'),
+    allowed_moves: z
+      .array(z.string())
+      .describe(
+        'The statuses you may move this issue to right now. A project with an open workflow lists every other status. Anything else is refused, and update_issues says why',
+      ),
     created_at: z.string(),
     completed_at: z.string().nullable(),
     last_change: z.object({ by: z.string(), at: z.string() }),
@@ -520,6 +542,7 @@ const getIssue = tool({
       type: issue.type,
       description: issue.description,
       project: issue.project.key,
+      allowed_moves: issue.moves.filter((move) => move.allowed).map((move) => move.name),
       status: issue.status.name,
       status_category: issue.status.category,
       priority: issue.priority,

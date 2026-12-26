@@ -19,6 +19,7 @@ const requirements: [row: string, permissions: ProjectPermission[], answers: str
   ['See pull requests, and what automation rules did', ['development.view'], 'no yes yes'],
   ['Log own time', ['time.log_own'], 'no yes yes'],
   ['Create, start and complete sprints', ['sprint.manage'], 'no no yes'],
+  ['Make a move a restricted workflow keeps for managers', ['issue.move_restricted'], 'no no yes'],
   ["See everyone's time", ['time.read_shared'], 'no if-shared yes'],
   ["See everyone's time, including what was logged before sharing", ['time.read_all'], 'no no yes'],
   ['See reports', ['report.view'], 'no no yes'],

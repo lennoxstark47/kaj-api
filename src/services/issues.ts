@@ -25,6 +25,14 @@ import { conflict, invalid } from './errors.js';
 import { describeIssue, findIssue, readKey, type IssueRow } from './issue-views.js';
 import { requirePermission } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
+import {
+  decideMove,
+  readWorkflow,
+  refuse,
+  requireStart,
+  type IssueAfter,
+  type StatusHere,
+} from './workflow.js';
 import { saveToday } from './sprint-days.js';
 
 /*
@@ -75,13 +83,35 @@ async function findStatus(tx: Tx, project: FoundProject, id: string) {
   return status;
 }
 
-async function firstStatus(tx: Tx, project: FoundProject) {
-  const list = await tx
+async function allStatuses(tx: Tx, project: FoundProject): Promise<StatusHere[]> {
+  return tx
     .select({ id: statuses.id, name: statuses.name, category: statuses.category })
     .from(statuses)
     .where(eq(statuses.projectId, project.id))
     .orderBy(asc(statuses.position));
+}
+
+async function firstStatus(tx: Tx, project: FoundProject) {
+  const list = await allStatuses(tx, project);
   return list.find((status) => status.category === 'todo') ?? list[0]!;
+}
+
+/**
+ * The issue as it will be once this change is saved. The workflow judges that, not what is in the
+ * database now, so setting the points and the status in one step works.
+ */
+function afterOf(project: FoundProject, issue: IssueRow, input: Partial<IssueChanges>): IssueAfter {
+  const pick = <T>(value: T | null | undefined, current: T | null) =>
+    value === undefined ? current : value;
+  return {
+    id: issue.id,
+    key: `${project.key}-${issue.number}`,
+    assigneeId: pick(input.assigneeId, issue.assigneeId),
+    points: pick(input.points, issue.points),
+    estimateMinutes: pick(input.estimateMinutes, issue.estimateMinutes),
+    dueOn: pick(input.dueOn, issue.dueOn),
+    description: input.description ?? issue.description,
+  };
 }
 
 async function findAssignee(tx: Tx, project: FoundProject, id: string) {
@@ -230,6 +260,9 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
   const status = input.statusId
     ? await findStatus(tx, project, input.statusId)
     : await firstStatus(tx, project);
+  if (project.workflow === 'restricted') {
+    requireStart(project, status, await allStatuses(tx, project));
+  }
   if (input.assigneeId) await findAssignee(tx, project, input.assigneeId);
   const parent = input.parent ? await findParent(tx, project, input.parent) : null;
   requireNesting(input.type, parent);
@@ -344,7 +377,8 @@ export async function updateIn(
   }
 
   if (input.statusId !== undefined && input.statusId !== issue.statusId) {
-    changes.push(await changeStatus(tx, project, before, input.statusId, set));
+    const after = afterOf(project, issue, input);
+    changes.push(await changeStatus(tx, ctx, project, before, input.statusId, set, after));
   }
   changes.push(...(await changeSprint(tx, project, before, type, input.sprintId, set)));
   if (input.assigneeId !== undefined && input.assigneeId !== issue.assigneeId) {
@@ -368,12 +402,24 @@ type Before = Awaited<ReturnType<typeof describeIssue>>;
 /** Finishing sets the date it was completed, and reopening clears it. */
 async function changeStatus(
   tx: Tx,
+  ctx: Ctx,
   project: FoundProject,
   before: Before,
   statusId: string,
   set: Partial<typeof issues.$inferInsert>,
+  after: IssueAfter,
 ): Promise<Change> {
   const status = await findStatus(tx, project, statusId);
+  if (project.workflow === 'restricted') {
+    const refusal = await decideMove(tx, ctx, project, {
+      workflow: await readWorkflow(tx, project),
+      from: before.status,
+      to: status,
+      issue: after,
+      all: await allStatuses(tx, project),
+    });
+    if (refusal) refuse(refusal);
+  }
   set.statusId = status.id;
   if (status.category !== 'done') set.completedAt = null;
   else if (before.status.category !== 'done') set.completedAt = new Date();
@@ -481,7 +527,8 @@ export async function moveIssue(ctx: Ctx, key: string, input: z.infer<typeof mov
     const set: Partial<typeof issues.$inferInsert> = { rank };
     const changes: Change[] = [];
     if (input.statusId !== undefined && input.statusId !== issue.statusId) {
-      changes.push(await changeStatus(tx, project, before, input.statusId, set));
+      const after = afterOf(project, issue, {});
+      changes.push(await changeStatus(tx, ctx, project, before, input.statusId, set, after));
     }
     changes.push(...(await changeSprint(tx, project, before, issue.type, input.sprintId, set)));
     if (changes.length > 0) {

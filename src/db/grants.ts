@@ -11,6 +11,7 @@ const tablePrivileges: Record<string, string> = {
   projects: 'select, insert, update',
   project_members: 'select, insert, update, delete',
   board_columns: 'select, insert, update, delete',
+  workflow_transitions: 'select, insert, update, delete',
   statuses: 'select, insert, update, delete',
   labels: 'select, insert',
   sprints: 'select, insert, update',

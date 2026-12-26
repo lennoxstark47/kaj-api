@@ -27,6 +27,11 @@ beforeAll(async () => {
        values ($1, $2, $3, '2026-12-14', 'submitted')`,
       [world.workspaceId, world.projectId, world.manager.id],
     );
+    await asOwner(
+      `insert into workflow_transitions (workspace_id, project_id, from_status_id, to_status_id)
+       select $1, $2, null, id from statuses where project_id = $2 order by position limit 1`,
+      [world.workspaceId, world.projectId],
+    );
     // Finished, so that the worker in tests/jobs.test.ts leaves it alone.
     await asOwner(
       `insert into jobs (workspace_id, kind, payload, finished_at) values ($1, 'test.none', '{}', now())`,
@@ -95,6 +100,7 @@ const tenantTables = [
   'sprint_days',
   'time_entries',
   'timesheets',
+  'workflow_transitions',
   'jobs',
   'github_installations',
   'github_repositories',

@@ -19,6 +19,7 @@ import { notFound } from './errors.js';
 import { pullsOnCards, pullsOnIssue } from './github/pull-views.js';
 import { permissionsInProject } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
+import { movesFor, readWorkflow, statusesFrom } from './workflow.js';
 import { summarise } from './sprint-views.js';
 import { timeOnIssue, visibleHistory } from './time-access.js';
 
@@ -132,7 +133,26 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
     .orderBy(desc(activity.createdAt))
     .limit(1);
   const pullRequests = await pullsOnIssue(tx, ctx, project, issueId);
+  const everyStatus = await tx
+    .select({ id: statuses.id, name: statuses.name, category: statuses.category })
+    .from(statuses)
+    .where(eq(statuses.projectId, project.id))
+    .orderBy(asc(statuses.position));
+  const moves = await movesFor(tx, ctx, project, {
+    from: found!.status,
+    all: everyStatus,
+    issue: {
+      id: issue.id,
+      key: keyOf(issue.number),
+      assigneeId: issue.assigneeId,
+      points: issue.points,
+      estimateMinutes: issue.estimateMinutes,
+      dueOn: issue.dueOn,
+      description: issue.description,
+    },
+  });
   return {
+    moves,
     id: issue.id,
     key: keyOf(issue.number),
     project: { key: project.key, name: project.name },
@@ -266,6 +286,9 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
       .where(and(here, sql`${issues.type} in ${cardTypes}`, shown))
       .groupBy(issues.statusId);
     const cardsIn = new Map(counted.map((row) => [row.statusId, row.cards]));
+    const allowed = await readWorkflow(tx, project);
+    // Every status on the board, which is where a card can be dropped.
+    const workflow = project.workflow === 'restricted' ? columnStatuses : [];
     const [away] = await tx
       .select({ issues: sql<number>`count(*)::int` })
       .from(issues)
@@ -286,6 +309,13 @@ export async function getBoard(ctx: Ctx, key: string, types: IssueType[]) {
         };
       }),
       offBoard: away!.issues,
+      workflow: project.workflow,
+      // Only what the workflow allows, not what this person may do: a card is dimmed by where it
+      // could go, and the server still decides each drop.
+      moves: workflow.map((from) => ({
+        fromStatusId: from.id,
+        toStatusIds: statusesFrom(allowed, from.id, columnStatuses).map((to) => to.id),
+      })),
     };
   });
 }

@@ -34,6 +34,8 @@ const projectPermissions = {
   'time.correct': ['manager'],
   'timesheet.decide': ['manager'],
   'sprint.manage': ['manager'],
+  // A move a restricted workflow keeps for project managers. Never a comparison of role names.
+  'issue.move_restricted': ['manager'],
   'report.view': ['manager'],
   'project.settings': ['manager'],
   'project.members': ['manager'],

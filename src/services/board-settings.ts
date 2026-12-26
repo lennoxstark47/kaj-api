@@ -1,8 +1,15 @@
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, notInArray, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { saveBoardSettingsBody } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { activity, boardColumns, issues, projects, statuses } from '../db/schema.js';
+import {
+  activity,
+  boardColumns,
+  issues,
+  projects,
+  statuses,
+  workflowTransitions,
+} from '../db/schema.js';
 import { record } from './activity.js';
 import type { Ctx } from './context.js';
 import { brokenUniqueRule, conflict, invalid } from './errors.js';
@@ -322,12 +329,20 @@ export async function saveBoardSettings(ctx: Ctx, key: string, body: Body) {
       });
     }
     if (plan.removed.length > 0) {
-      await tx.delete(statuses).where(
-        inArray(
-          statuses.id,
-          plan.removed.map((gone) => gone.status.id),
-        ),
-      );
+      const gone = plan.removed.map((row) => row.status.id);
+      // A move can't point at a status that has left, so the workflow loses those moves.
+      await tx
+        .delete(workflowTransitions)
+        .where(
+          and(
+            eq(workflowTransitions.projectId, project.id),
+            or(
+              inArray(workflowTransitions.toStatusId, gone),
+              inArray(workflowTransitions.fromStatusId, gone),
+            ),
+          ),
+        );
+      await tx.delete(statuses).where(inArray(statuses.id, gone));
     }
     for (const changed of categoryChanged) {
       await applyCategory(tx, project, changed.id, changed.category);

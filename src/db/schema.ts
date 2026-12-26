@@ -180,6 +180,10 @@ export const projects = pgTable(
     archivedAt: at('archived_at'),
     timeSharedFrom: at('time_shared_from'),
     timesheetApproval: boolean('timesheet_approval').notNull().default(false),
+    /** open: any status to any other. restricted: only the moves in workflow_transitions. */
+    workflow: text('workflow', { enum: ['open', 'restricted'] })
+      .notNull()
+      .default('open'),
     /** Raised whenever the board or the workflow is saved, so two people can't save over each other. */
     settingsVersion: integer('settings_version').notNull().default(1),
   },
@@ -193,6 +197,7 @@ export const projects = pgTable(
     }),
     inWorkspace(),
     check('projects_key_format', sql`key ~ '^[A-Z][A-Z0-9]{1,9}$'`),
+    check('projects_workflow', sql`workflow in ('open', 'restricted')`),
   ],
 );
 
@@ -271,6 +276,7 @@ export const statuses = pgTable(
   },
   (t) => [
     unique('statuses_workspace_id').on(t.workspaceId, t.id),
+    unique('statuses_project_id').on(t.projectId, t.id),
     // Claude finds a status by its name, so two can't differ only in their capitals.
     uniqueIndex('statuses_project_name').on(t.projectId, sql`lower(${t.name})`),
     index('statuses_project').on(t.projectId, t.position),
@@ -286,6 +292,70 @@ export const statuses = pgTable(
     }),
     inWorkspace(),
     check('statuses_category', sql`category in ('todo', 'active', 'done')`),
+  ],
+);
+
+/**
+ * The moves a restricted workflow allows. An empty from_status_id means any status, which is used
+ * only when no exact move fits.
+ */
+export const workflowTransitions = pgTable(
+  'workflow_transitions',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    /** Empty for "any status". */
+    fromStatusId: uuid('from_status_id'),
+    toStatusId: uuid('to_status_id').notNull(),
+    who: text('who', { enum: ['anyone', 'assignee', 'managers'] })
+      .notNull()
+      .default('anyone'),
+    /** Any of assignee, points, estimate, due, description. */
+    requiredFields: text('required_fields')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    subtasksDone: boolean('subtasks_done').notNull().default(false),
+  },
+  (t) => [
+    unique('workflow_transitions_workspace_id').on(t.workspaceId, t.id),
+    // One row for each pair, and one for each "any" and to. Two partial indexes, because an empty
+    // value never equals another, so a plain unique would allow the same "any" move twice.
+    uniqueIndex('workflow_transitions_pair')
+      .on(t.projectId, t.fromStatusId, t.toStatusId)
+      .where(sql`from_status_id is not null`),
+    uniqueIndex('workflow_transitions_any')
+      .on(t.projectId, t.toStatusId)
+      .where(sql`from_status_id is null`),
+    index('workflow_transitions_project').on(t.projectId),
+    foreignKey({
+      name: 'workflow_transitions_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    // Both ends are statuses of the same project.
+    foreignKey({
+      name: 'workflow_transitions_from',
+      columns: [t.projectId, t.fromStatusId],
+      foreignColumns: [statuses.projectId, statuses.id],
+    }),
+    foreignKey({
+      name: 'workflow_transitions_to',
+      columns: [t.projectId, t.toStatusId],
+      foreignColumns: [statuses.projectId, statuses.id],
+    }),
+    inWorkspace(),
+    check('workflow_transitions_who', sql`who in ('anyone', 'assignee', 'managers')`),
+    check(
+      'workflow_transitions_not_itself',
+      sql`from_status_id is null or from_status_id <> to_status_id`,
+    ),
+    check(
+      'workflow_transitions_fields',
+      sql`required_fields <@ array['assignee', 'points', 'estimate', 'due', 'description']::text[]`,
+    ),
   ],
 );
 
