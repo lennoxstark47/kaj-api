@@ -17,6 +17,7 @@ import * as sprints from '../services/sprints.js';
 import * as time from '../services/time.js';
 import * as timesheets from '../services/timesheets.js';
 import * as tokens from '../services/tokens.js';
+import * as workflow from '../services/workflow.js';
 import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.js';
 
 const keyParam = z.object({ key: z.string() });
@@ -350,6 +351,30 @@ export const routes: Route[] = [
       response: c.boardSettings,
     },
     ({ params, body }, ctx) => boardSettings.saveBoardSettings(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/workflow',
+    'project.settings',
+    {
+      summary: 'Whether the workflow is open or restricted, and the moves it allows',
+      params: keyParam,
+      response: c.workflowSettings,
+    },
+    ({ params }, ctx) => workflow.getWorkflow(ctx, params.key),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/workflow',
+    'project.settings',
+    {
+      summary:
+        'Replace the workflow and its moves. 409 if someone else saved while you were working',
+      params: keyParam,
+      body: c.saveWorkflowBody,
+      response: c.workflowSettings,
+    },
+    ({ params, body }, ctx) => workflow.saveWorkflow(ctx, params.key, body),
   ),
   workspaceRoute(
     'get',

@@ -274,7 +274,55 @@ describe('a phase 6 database', () => {
       'select settings_version from projects',
     );
     expect(versions.map((row) => row.settings_version)).toEqual([1, 1, 1]);
+
+    // Every project that was there keeps an open workflow, so moves behave as they did.
+    const workflows = await rows<{ workflow: string }>('select workflow from projects');
+    expect(workflows.map((row) => row.workflow)).toEqual(['open', 'open', 'open']);
+    const moves = await rows<{ n: string }>('select count(*) n from workflow_transitions');
+    expect(Number(moves[0]!.n)).toBe(0);
   }, 120_000);
+
+  it('refuses a move whose two ends are in different projects', async () => {
+    const [med] = await rows<{ id: string; workspace_id: string }>(
+      `select id, workspace_id from projects where key = 'MED'`,
+    );
+    const [mine] = await rows<{ id: string }>(
+      'select id from statuses where project_id = $1 order by position limit 1',
+      [med!.id],
+    );
+    const [theirs] = await rows<{ id: string }>(
+      'select id from statuses where project_id <> $1 order by position limit 1',
+      [med!.id],
+    );
+    await expect(
+      run(
+        `insert into workflow_transitions (workspace_id, project_id, from_status_id, to_status_id)
+         values ($1, $2, $3, $4)`,
+        [med!.workspace_id, med!.id, mine!.id, theirs!.id],
+      ),
+    ).rejects.toThrow(/workflow_transitions_to/);
+  });
+
+  it('refuses the same move twice, and the same any-status move twice', async () => {
+    const [med] = await rows<{ id: string; workspace_id: string }>(
+      `select id, workspace_id from projects where key = 'MED'`,
+    );
+    const statusRows = await rows<{ id: string }>(
+      'select id from statuses where project_id = $1 order by position',
+      [med!.id],
+    );
+    const [from, to] = [statusRows[0]!.id, statusRows[1]!.id];
+    const add = (fromId: string | null) =>
+      run(
+        `insert into workflow_transitions (workspace_id, project_id, from_status_id, to_status_id)
+         values ($1, $2, $3, $4)`,
+        [med!.workspace_id, med!.id, fromId, to],
+      );
+    await add(from);
+    await expect(add(from)).rejects.toThrow(/workflow_transitions_pair/);
+    await add(null);
+    await expect(add(null)).rejects.toThrow(/workflow_transitions_any/);
+  });
 
   it('refuses two statuses with one name afterwards', async () => {
     const [project] = await rows<{ id: string; workspace_id: string }>(

@@ -2,6 +2,7 @@ import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/serv
 import type { z } from 'zod';
 import type { Ctx } from '../services/context.js';
 import { AppError } from '../services/errors.js';
+import { fieldNames, listOf, type Field } from '../services/workflow.js';
 import { whoMay, type Permission } from '../services/permissions.js';
 
 /** What a tool does to Kaj's data. It decides the hints, the scope it needs and the rate limit. */
@@ -79,10 +80,21 @@ export async function runTool(
       );
     }
     const { permission } = error.details;
-    return refusal(
-      error.code === 'forbidden' && typeof permission === 'string'
-        ? `${error.message} It needs the role of ${whoMay(permission)}. Someone with that role can do it, or change your role in Kaj.`
-        : error.message,
-    );
+    if (error.code === 'forbidden' && typeof permission === 'string') {
+      return refusal(
+        `${error.message} It needs the role of ${whoMay(permission)}. Someone with that role can do it, or change your role in Kaj.`,
+      );
+    }
+    // A field the workflow wants is the person's to decide, never Claude's to guess.
+    if (error.code === 'move_not_ready') {
+      const missing = (error.details.missing ?? []) as Field[];
+      if (missing.length === 0) return refusal(error.message);
+      const words = listOf(missing.map((field) => fieldNames[field]));
+      const them = missing.length === 1 ? 'it' : 'them';
+      return refusal(
+        `${error.message}\nAsk the person for ${words}. Don't choose ${them} yourself.`,
+      );
+    }
+    return refusal(error.message);
   }
 }

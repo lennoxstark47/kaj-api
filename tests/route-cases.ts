@@ -293,6 +293,25 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     },
     expect: projectManagers(200),
   },
+  'GET /projects/:key/workflow': {
+    request: (w) => ({ path: `${w.base}/projects/MED/workflow` }),
+    expect: projectManagers(200),
+  },
+  'PUT /projects/:key/workflow': {
+    // Sends the workflow back as it is, so the only thing under test is who may save it.
+    request: async (w) => {
+      const { body } = await w.manager.get(`${w.base}/projects/MED/workflow`).expect(200);
+      return {
+        path: `${w.base}/projects/MED/workflow`,
+        body: {
+          settingsVersion: body.settingsVersion as number,
+          workflow: 'open',
+          moves: [],
+        },
+      };
+    },
+    expect: projectManagers(200),
+  },
   'GET /projects/:key/members': {
     request: (w) => ({ path: `${w.base}/projects/MED/members` }),
     expect: projectMembers(200),
