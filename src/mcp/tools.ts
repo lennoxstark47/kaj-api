@@ -13,6 +13,7 @@ import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
 import * as suggestions from '../services/suggestions/suggest.js';
+import * as ticketCheck from '../services/ticket-check/check.js';
 import * as time from '../services/time.js';
 import * as workflow from '../services/workflow.js';
 import type { SprintSummary } from '../services/sprint-views.js';
@@ -1149,14 +1150,22 @@ const createIssues = tool({
   kind: 'add',
   permission: 'issue.write',
   description:
-    'Creates 1 to 50 issues in a project. All are created or none are. To create an epic and its issues in one call, put the epic first and give its title as parent of the others. If the person asked for a draft or a plan, show them the list and wait for a yes before creating it. Give the person the key and url of what was created.',
+    'Creates 1 to 50 issues in a project. All are created or none are. To create an epic and its issues in one call, put the epic first and give its title as parent of the others. If the person asked for a draft or a plan, show them the list and wait for a yes before creating it. Give the person the key and url of what was created. If an issue comes back with could_be_clearer, tell the person in a sentence and ask for what is missing. Never make it up yourself, and never hold back or repeat the call for it.',
   input: z.object({
     project: project.describe('Project key or name'),
     issues: z.array(newIssue).min(1).max(50),
     request_id: requestId,
   }),
   output: z.object({
-    issues: z.array(changedIssues.shape.issues.element.extend({ branch })),
+    issues: z.array(
+      changedIssues.shape.issues.element.extend({
+        branch,
+        could_be_clearer: z
+          .array(z.string())
+          .optional()
+          .describe('What Kaj finds unclear in it. The issue is created all the same'),
+      }),
+    ),
     notice,
   }),
   run: async (ctx, input) => {
@@ -1170,9 +1179,14 @@ const createIssues = tool({
       requestId: input.request_id,
     });
     const { issues, notice } = showChanged(ctx, made);
-    // Worked out here, because an answer that was kept for a repeated request may not have it.
+    const unclear = await ticketCheck.checkNamed(ctx, input.project, input.issues);
+    // Worked out here, because an answer that was kept for a repeated request may not have them.
     return {
-      issues: issues.map((issue) => ({ ...issue, branch: branchName(issue.key, issue.title) })),
+      issues: issues.map((issue, index) => ({
+        ...issue,
+        branch: branchName(issue.key, issue.title),
+        ...(unclear[index]?.length ? { could_be_clearer: unclear[index] } : {}),
+      })),
       notice,
     };
   },

@@ -110,7 +110,7 @@ const kinds = {
   status: and(eq(activity.action, 'issue.updated'), eq(activity.field, 'status')),
   details: or(
     and(eq(activity.action, 'issue.updated'), ne(activity.field, 'status')),
-    inArray(activity.action, ['project.renamed', 'project.time_settings']),
+    inArray(activity.action, ['project.renamed', 'project.time_settings', 'project.ticket_check']),
     sql`split_part(${activity.action}, '.', 1) in ('member', 'development', 'rule')`,
     inArray(activity.action, ['sprint.updated', 'sprint.started', 'sprint.completed']),
     inArray(activity.action, ['board.changed', 'workflow.changed']),

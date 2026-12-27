@@ -182,6 +182,8 @@ export const projects = pgTable(
     archivedAt: at('archived_at'),
     timeSharedFrom: at('time_shared_from'),
     timesheetApproval: boolean('timesheet_approval').notNull().default(false),
+    /** Whether Kaj says what could be clearer in a new issue. */
+    ticketCheck: boolean('ticket_check').notNull().default(true),
     /** open: any status to any other. restricted: only the moves in workflow_transitions. */
     workflow: text('workflow', { enum: ['open', 'restricted'] })
       .notNull()

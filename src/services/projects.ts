@@ -90,6 +90,7 @@ async function describe(tx: Tx, ctx: Ctx, project: FoundProject) {
       sharedFrom: project.timeSharedFrom?.toISOString() ?? null,
       approval: project.timesheetApproval,
     },
+    ticketCheck: project.ticketCheck,
     timeNotice: await timeNotice(tx, ctx, project),
   };
 }
@@ -313,6 +314,8 @@ export async function updateProject(
     if (changes.timeShared !== undefined || changes.timesheetApproval !== undefined) {
       requirePermission(ctx, 'project.settings', before);
     }
+    if (changes.ticketCheck !== undefined) requirePermission(ctx, 'project.settings', before);
+    const ticketCheck = changes.ticketCheck ?? before.ticketCheck;
 
     const archivedAt = archived ? (before.archivedAt ?? new Date()) : null;
     // Turning sharing on starts from this moment, and turning it off forgets when it began. Rounded
@@ -329,6 +332,7 @@ export async function updateProject(
         archivedAt,
         timeSharedFrom: sharedFrom,
         timesheetApproval: wanted.timesheetApproval,
+        ticketCheck,
       })
       .where(eq(projects.id, before.id))
       .returning();
@@ -340,6 +344,15 @@ export async function updateProject(
         field,
         oldValue: settings[field],
         newValue: wanted[field],
+      });
+    }
+    if (ticketCheck !== before.ticketCheck) {
+      await record(tx, ctx, {
+        projectId: before.id,
+        action: 'project.ticket_check',
+        field: 'ticketCheck',
+        oldValue: before.ticketCheck,
+        newValue: ticketCheck,
       });
     }
     if (name !== before.name) {
