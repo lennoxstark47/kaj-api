@@ -67,7 +67,7 @@ export const limits = {
   aiRequests: new RateLimit(
     30,
     60 * minute,
-    'You have asked AI 30 times in an hour. Try again later. You can still write it yourself.',
+    'You have asked AI 30 times in an hour. Try again later.',
   ),
 };
 

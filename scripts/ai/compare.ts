@@ -2,17 +2,19 @@ import { writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { Job } from '../../src/services/ai/ask.js';
 import { askOpenRouter, readKey, readPrices } from '../../src/services/ai/openrouter.js';
-import { chosen } from '../../src/services/ai/models.js';
+import { chosen, type JobName } from '../../src/services/ai/models.js';
 import { checkTicket, type Finding } from '../../src/services/ticket-check/patterns.js';
 import { prepareTranslation, takeApart } from '../../src/services/ticket-check/translate.js';
 import { prepareEnd, preparePieces } from '../../src/services/ticket-check/write.js';
+import { prepareDiscussion } from '../../src/services/catch-up/discussion.js';
+import { discussions } from './discussions.js';
 import { ends, others, paragraphs } from './examples.js';
 
 /*
- * npm run ai:compare -- [answers.md] [model ...]
+ * npm run ai:compare -- [answers.md] [job ...] [model ...]
  *
  * Asks each model the same questions as Kaj does, with the same limits, and counts right answers. It
- * spends money: under 1 cent for 4 models. The key is OPENROUTER_API_KEY in .env, which only this
+ * spends money: about 1 cent for 4 models. The key is OPENROUTER_API_KEY in .env, which only this
  * script uses. Kaj itself uses the key that an admin saves for their workspace.
  */
 
@@ -30,7 +32,10 @@ if (!key) {
   console.error('Put OPENROUTER_API_KEY in .env first.');
   process.exit(1);
 }
-const [file, ...named] = process.argv.slice(2);
+const [file, ...wished] = process.argv.slice(2);
+const isJob = (name: string): name is JobName => Object.hasOwn(chosen, name);
+const jobs = wished.some(isJob) ? wished.filter(isJob) : (Object.keys(chosen) as JobName[]);
+const named = wished.filter((name) => !isJob(name));
 const models = named.length > 0 ? named : candidates;
 
 type Outcome = {
@@ -61,6 +66,7 @@ async function ask<T, R>(
       text,
       shape: { name: job.name, schema },
       mostTokensOut: job.mostTokensOut,
+      temperature: job.temperature,
       seconds: 30,
     });
     let kept: R | null = null;
@@ -86,8 +92,8 @@ const judge = (text: string, must: RegExp[] = [], never: RegExp[] = []) => {
   return missing ? `lacks ${missing}` : extra ? `made up ${extra}` : null;
 };
 
-const work: ((model: string) => Promise<Outcome>)[] = [
-  ...ends.map((one) => async (model: string): Promise<Outcome> => {
+const work: Record<JobName, ((model: string) => Promise<Outcome>)[]> = {
+  write: ends.map((one) => async (model: string): Promise<Outcome> => {
     const { kept, raw, ...rest } = await ask(model, prepareEnd(one.ticket));
     const answer = kept ? (kept.line ?? `Asks: ${kept.question}`) : `Unusable: ${raw}`;
     const wrong = !kept
@@ -99,7 +105,7 @@ const work: ((model: string) => Promise<Outcome>)[] = [
           : judge(kept.line, one.must, one.never);
     return { job: 'write', example: one.ticket.title, wrong, answer, ...rest };
   }),
-  ...paragraphs.map((one) => async (model: string): Promise<Outcome> => {
+  split: paragraphs.map((one) => async (model: string): Promise<Outcome> => {
     const { kept, raw, ...rest } = await ask(model, preparePieces(one.ticket));
     const answer = kept
       ? kept.question
@@ -116,7 +122,7 @@ const work: ((model: string) => Promise<Outcome>)[] = [
           : judge(kept.pieces.join('\n'), one.must, one.never);
     return { job: 'split', example: one.ticket.title, wrong, answer, ...rest };
   }),
-  ...others.map((one) => async (model: string): Promise<Outcome> => {
+  translate: others.map((one) => async (model: string): Promise<Outcome> => {
     const { wanted, putTogether } = takeApart(one.ticket);
     const { kept, raw, ...rest } = await ask(model, prepareTranslation(wanted));
     const base = { job: 'translate', example: one.ticket.title, ...rest };
@@ -142,15 +148,39 @@ const work: ((model: string) => Promise<Outcome>)[] = [
       answer: `${english.title} / ${english.description.replace(/\n+/g, ' / ')} → ${found.map(say).join(' | ') || 'nothing'}`,
     };
   }),
-];
+  'catch-up': discussions.map((one) => async (model: string): Promise<Outcome> => {
+    const newestFirst = one.comments
+      .map(([name, body]) => ({ by: { id: name, name }, throughClaude: false, body }))
+      .reverse();
+    const prepared = prepareDiscussion(one.title, newestFirst);
+    const { kept, raw, ...rest } = await ask(model, prepared);
+    const base = { job: 'catch-up', example: one.title, ...rest };
+    if (!kept) return { ...base, wrong: 'unusable', answer: `Unusable: ${raw}` };
+    const wrong = (['decided', 'open'] as const).flatMap((part) => {
+      const { must, never, most = 4 } = one[part];
+      const said = kept[part].map(({ text }) => text);
+      const problem = said.length > most ? `${said.length} statements` : null;
+      const bad = problem ?? judge(said.join('\n'), must, never);
+      return bad ? [`${part}: ${bad}`] : [];
+    });
+    const say = (part: 'decided' | 'open') =>
+      kept[part].map(({ text, from }) => `${text} [${from.join(', ')}]`).join(' ') || 'nothing';
+    return {
+      ...base,
+      wrong: wrong.join('; ') || null,
+      answer: `Decided: ${say('decided')} Open: ${say('open')}`,
+    };
+  }),
+};
+const asked = jobs.flatMap((job) => work[job]);
 
 async function run(model: string) {
   const outcomes: Outcome[] = [];
   let next = 0;
   const worker = async () => {
-    while (next < work.length) {
+    while (next < asked.length) {
       const index = next++;
-      outcomes[index] = await work[index]!(model);
+      outcomes[index] = await asked[index]!(model);
     }
   };
   await Promise.all(Array.from({ length: atOnce }, worker));
@@ -165,7 +195,7 @@ const lines = [
   '| Job | Model | Right | Tokens in, out | Cost each | Middle, slowest | Findings wrong |',
   '|---|---|---|---|---|---|---|',
 ];
-for (const job of ['write', 'split', 'translate'] as const) {
+for (const job of jobs) {
   for (const { model, outcomes } of results) {
     const mine = outcomes.filter((one) => one.job === job);
     const times = mine.map((one) => one.ms).sort((a, b) => a - b);

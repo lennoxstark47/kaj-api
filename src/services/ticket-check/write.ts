@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { writeForMeBody, writtenForMe } from '../../contract/index.js';
 import { withWorkspace } from '../../db/client.js';
 import { askModel, type Job } from '../ai/ask.js';
-import { forModel, sentencesOf } from '../ai/text.js';
+import { forModel, madeUp, sentencesOf, tidy } from '../ai/text.js';
 import type { Ctx } from '../context.js';
 import { requirePermission } from '../permissions.js';
 import { findProject } from '../projects.js';
@@ -41,6 +41,7 @@ const doneWhen: Job<{ done_when: string | null; from: number[]; question: string
   mostText: 4000,
   mostTokensOut: 300,
   remember: true,
+  instead: 'You can still write it yourself.',
 };
 
 const split: Job<{ pieces: { title: string; from: number }[]; question: string | null }> = {
@@ -59,32 +60,8 @@ const split: Job<{ pieces: { title: string; from: number }[]; question: string |
   mostText: 4000,
   mostTokensOut: 500,
   remember: true,
+  instead: 'You can still write it yourself.',
 };
-
-/** The digits of any script, as the ones everybody's keyboard has. "১২" and "12" are the same. */
-const plainDigits = (text: string) =>
-  text.replace(/\p{Nd}/gu, (digit) => {
-    const code = digit.codePointAt(0)!;
-    let zero = code;
-    while (code - zero < 9 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero -= 1;
-    return String(code - zero);
-  });
-
-/** Numbers and quoted names in a draft that the ticket doesn't have. */
-export function madeUp(draft: string, ticket: string) {
-  const [said, known] = [draft, ticket].map((text) => plainDigits(text).toLowerCase()) as [
-    string,
-    string,
-  ];
-  const numbers = new Set(known.match(/\d+(?:[.,:]\d+)*/g));
-  const quoted = [...said.matchAll(/[“"«]([^”"»]+)[”"»]/g)].map((match) => match[1]!.trim());
-  return [
-    ...(said.match(/\d+(?:[.,:]\d+)*/g) ?? []).filter((number) => !numbers.has(number)),
-    ...quoted.filter((name) => !known.includes(name)),
-  ];
-}
-
-const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 type Draft = z.infer<typeof writtenForMe>;
 /** What to ask, and what is kept of the answer. Also used by scripts/compare-models.ts. */

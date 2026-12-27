@@ -93,6 +93,8 @@ export type Question = {
   /** What the answer looks like, as a JSON schema. */
   shape: { name: string; schema: object };
   mostTokensOut: number;
+  /** 0 takes the likeliest word each time. Left out, the provider chooses. */
+  temperature?: number | undefined;
   seconds: number;
 };
 
@@ -113,6 +115,7 @@ export function bodyFor({
   text,
   shape,
   mostTokensOut,
+  temperature,
 }: Omit<Question, 'key' | 'seconds'>) {
   return {
     models,
@@ -127,6 +130,7 @@ export function bodyFor({
     // Thinking first can cost many times more than the answer.
     reasoning: { enabled: false },
     max_tokens: mostTokensOut,
+    ...(temperature === undefined ? {} : { temperature }),
     provider: {
       // Only those that neither keep the text nor learn from it.
       zdr: true,

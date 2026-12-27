@@ -23,16 +23,22 @@ export type Job<T> = {
   /** The most letters that are sent. */
   mostText: number;
   mostTokensOut: number;
+  /** 0 where the same text should get the same answer. Left out, the provider chooses. */
+  temperature?: number;
   /** When false, whoever asks remembers the parts of the answer. */
   remember: boolean;
+  /** What the person can do when no model could answer. */
+  instead: string;
+  /** An answer that could be right, but that the second model is asked about too. */
+  doubt?(answer: T): boolean;
 };
 
-const couldNot = () =>
-  new AppError(503, 'ai_failed', 'AI couldn’t do this. You can still write it yourself.');
+const couldNot = ({ instead }: Job<unknown>) =>
+  new AppError(503, 'ai_failed', `AI couldn’t do this. ${instead}`);
 
 /** What to tell the person. The first two are for an admin to solve. */
-function explain(error: OpenRouterError | OpenRouterAway) {
-  if (!(error instanceof OpenRouterError)) return couldNot();
+function explain(job: Job<unknown>, error: OpenRouterError | OpenRouterAway) {
+  if (!(error instanceof OpenRouterError)) return couldNot(job);
   if (error.status === 401) {
     return new AppError(
       503,
@@ -48,7 +54,7 @@ function explain(error: OpenRouterError | OpenRouterAway) {
       'OpenRouter won’t answer with this key. A workspace admin can check its credit and limit there.',
     );
   }
-  return couldNot();
+  return couldNot(job);
 }
 
 const schemas = new Map<JobName, object>();
@@ -83,6 +89,7 @@ async function once(
       text,
       shape: { name: job.name, schema },
       mostTokensOut: job.mostTokensOut,
+      temperature: job.temperature,
       seconds: 30,
     });
     const good = check(said);
@@ -99,11 +106,13 @@ async function once(
     if (!(error instanceof OpenRouterError || error instanceof OpenRouterAway)) throw error;
     const cost = error instanceof OpenRouterError ? error.cost : null;
     await settle(ctx, id, { result: 'failed', milliseconds: taken(), cost });
-    throw explain(error);
+    throw explain(job, error);
   }
 }
 
 const makerOf = (model: string) => model.split('/')[0]!;
+
+type Dated<R> = { kept: R; writtenAt: Date };
 
 /** Requests that are being answered, so that pressing twice asks once. Enough for one server process. */
 const waiting = new Map<string, Promise<unknown>>();
@@ -113,12 +122,20 @@ const waiting = new Map<string, Promise<unknown>>();
  * use AI, which the caller checks. keep turns the answer into what is needed, or into nothing when
  * the answer says something it shouldn't: then the second model is asked, once.
  */
-export async function askModel<T, R>(
+export const askModel = async <T, R>(
   ctx: Ctx,
   job: Job<T>,
   text: string,
   keep: (answer: T) => R | null,
-): Promise<R> {
+): Promise<R> => (await askWithDate(ctx, job, text, keep)).kept;
+
+/** The same, with when the answer was written, which can be days ago. */
+export async function askWithDate<T, R>(
+  ctx: Ctx,
+  job: Job<T>,
+  text: string,
+  keep: (answer: T) => R | null,
+): Promise<Dated<R>> {
   const { key, own } = await readForAsking(ctx);
   const pair = pairFor(job.name, own);
   const read = (answer: unknown) => {
@@ -127,16 +144,18 @@ export async function askModel<T, R>(
   };
   const print = printOf(job, own, text);
   if (job.remember) {
-    const known = read((await recall(ctx, [print])).get(print));
-    if (known !== null) return known;
+    const known = (await recall(ctx, [print])).get(print);
+    const kept = known ? read(known.answer) : null;
+    if (kept !== null) return { kept, writtenAt: known!.writtenAt };
   }
   const same = `${ctx.workspaceId} ${print}`;
-  const running = waiting.get(same) as Promise<R> | undefined;
+  const running = waiting.get(same) as Promise<Dated<R>> | undefined;
   if (running) return running;
 
-  const work = async (): Promise<R> => {
+  const work = async (): Promise<Dated<R>> => {
     limits.aiRequests.take(ctx.userId);
-    let found: { answer: unknown; kept: R } | null = null;
+    type Found = { answer: unknown; kept: R; doubtful: boolean };
+    let found: Found | null = null;
     const check = (said: Said) => {
       if (said.text === null) return false;
       let answer: unknown;
@@ -146,19 +165,28 @@ export async function askModel<T, R>(
         return false;
       }
       const kept = read(answer);
-      if (kept !== null) found = { answer, kept };
-      return kept !== null;
+      if (kept === null) return false;
+      const doubtful = job.doubt?.(job.answer.parse(answer)) ?? false;
+      // The second model has the last word, whatever it says.
+      found = { answer, kept, doubtful };
+      return true;
     };
     const said = await once(ctx, key, job, [pair.first, pair.second], text, check);
-    // OpenRouter writes the version in its own way, but the two are always by different makers.
-    if (!found && makerOf(said.model) !== makerOf(pair.second)) {
-      await once(ctx, key, job, [pair.second], text, check);
-    }
     // TypeScript doesn't see that check() fills it.
-    const done = found as { answer: unknown; kept: R } | null;
-    if (!done) throw couldNot();
+    const first = found as Found | null;
+    // OpenRouter writes the version in its own way, but the two are always by different makers.
+    if ((!first || first.doubtful) && makerOf(said.model) !== makerOf(pair.second)) {
+      try {
+        await once(ctx, key, job, [pair.second], text, check);
+      } catch (error) {
+        // Without a second opinion, the first one is what there is.
+        if (!first || !(error instanceof AppError)) throw error;
+      }
+    }
+    const done = found as Found | null;
+    if (!done) throw couldNot(job);
     if (job.remember) await remember(ctx, job.name, new Map([[print, done.answer]]));
-    return done.kept;
+    return { kept: done.kept, writtenAt: new Date() };
   };
   const promise = work().finally(() => waiting.delete(same));
   waiting.set(same, promise);

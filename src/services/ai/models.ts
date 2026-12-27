@@ -29,13 +29,18 @@ export const models: readonly Model[] = [
   },
 ];
 
-export type JobName = 'write' | 'split' | 'translate';
+export type JobName = 'write' | 'split' | 'translate' | 'catch-up';
 /** The first choice, and the one that is asked if it fails. By different makers, so both rarely fail together. */
 export type Pair = { first: string; second: string };
 
 const usual: Pair = { first: 'deepseek/deepseek-v4.1-flash-1214', second: 'qwen/qwen4-35b-a3b' };
 /** Each job has its own, so that no feature depends on one company. */
-export const chosen: Record<JobName, Pair> = { write: usual, split: usual, translate: usual };
+export const chosen: Record<JobName, Pair> = {
+  write: usual,
+  split: usual,
+  translate: usual,
+  'catch-up': usual,
+};
 
 export const isModel = (id: string) => models.some((model) => model.id === id);
 

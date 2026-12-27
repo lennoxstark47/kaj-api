@@ -12,21 +12,28 @@ import type { JobName } from './models.js';
  * can't see. Code that reads a text for someone must check that they may see it before it comes here.
  */
 
-const keptFor = sql`now() + interval '30 days'`;
+const days = sql`interval '30 days'`;
+
+export type Known = { answer: unknown; writtenAt: Date };
 
 /** Keyed, so that a copy of the database alone can't be used to check what a text says. */
 export const fingerprint = (...parts: string[]) =>
   createHmac('sha256', config().KAJ_SECRET).update(JSON.stringify(parts)).digest('hex');
 
-export async function recall(ctx: Ctx, prints: string[]): Promise<Map<string, unknown>> {
+export async function recall(ctx: Ctx, prints: string[]): Promise<Map<string, Known>> {
   if (prints.length === 0) return new Map();
   const rows = await withWorkspace(ctx, (tx) =>
     tx
-      .select({ print: aiAnswers.fingerprint, answer: aiAnswers.answer })
+      .select({
+        print: aiAnswers.fingerprint,
+        answer: aiAnswers.answer,
+        // An expired answer is replaced in its old row, so when the row was made doesn't say it.
+        writtenAt: sql`${aiAnswers.expiresAt} - ${days}`.mapWith(aiAnswers.expiresAt),
+      })
       .from(aiAnswers)
       .where(and(inArray(aiAnswers.fingerprint, prints), gt(aiAnswers.expiresAt, sql`now()`))),
   );
-  return new Map(rows.map(({ print, answer }) => [print, answer]));
+  return new Map(rows.map(({ print, ...known }) => [print, known]));
 }
 
 export async function remember(ctx: Ctx, job: JobName, answers: Map<string, unknown>) {
@@ -43,7 +50,7 @@ export async function remember(ctx: Ctx, job: JobName, answers: Map<string, unkn
             fingerprint: print,
             job,
             answer,
-            expiresAt: keptFor,
+            expiresAt: sql`now() + ${days}`,
           })),
       )
       .onConflictDoUpdate({
