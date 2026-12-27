@@ -5,7 +5,8 @@ import type { Ctx } from '../context.js';
 import { findProjectKey } from '../names.js';
 import { requirePermission } from '../permissions.js';
 import { findProject } from '../projects.js';
-import { checkTicket, type Finding, type Ticket } from './patterns.js';
+import { canRead, checkTicket, hasLongParagraph, type Finding, type Ticket } from './patterns.js';
+import { translateTicket } from './translate.js';
 
 /** What could be clearer in an issue that is being written. Nothing is saved, and nothing is refused. */
 export async function check(
@@ -15,8 +16,52 @@ export async function check(
 ): Promise<z.infer<typeof ticketCheck>> {
   const project = await withWorkspace(ctx, (tx) => findProject(tx, ctx, key));
   requirePermission(ctx, 'issue.write', project);
-  const findings = project.ticketCheck ? checkTicket(ticket, dismissed) : null;
-  return { checked: findings !== null, findings: findings ?? [] };
+  if (!project.ticketCheck) return notChecked;
+  return answer(ticket, checkTicket(ticket, dismissed));
+}
+
+const notChecked = { checked: false, findings: [], otherLanguage: false, longParagraph: false };
+
+/** What is said about a ticket, from what the patterns found. */
+function answer(ticket: Ticket, findings: Finding[] | null): z.infer<typeof ticketCheck> {
+  if (findings === null) {
+    // An epic or a subtask isn't checked in any language.
+    const kind = ticket.type !== 'epic' && ticket.type !== 'subtask';
+    return {
+      ...notChecked,
+      otherLanguage: kind && !canRead(`${ticket.title}\n${ticket.description}`),
+    };
+  }
+  return {
+    checked: true,
+    findings,
+    otherLanguage: false,
+    longParagraph: hasLongParagraph(ticket, findings),
+  };
+}
+
+/**
+ * The same for a ticket in another language: a model translates it, and the patterns read that. It
+ * only runs when someone presses the button. A ticket that Kaj can read by itself is never sent.
+ */
+export async function checkTranslated(
+  ctx: Ctx,
+  key: string,
+  { dismissed, ...ticket }: z.infer<typeof ticketCheckBody>,
+): Promise<z.infer<typeof ticketCheck>> {
+  const project = await withWorkspace(ctx, (tx) => findProject(tx, ctx, key));
+  requirePermission(ctx, 'ai.use', project);
+  if (!project.ticketCheck) return notChecked;
+  const plain = answer(ticket, checkTicket(ticket, dismissed));
+  if (!plain.otherLanguage) return plain;
+  const { english, backToTheirs } = await translateTicket(ctx, ticket);
+  const findings = backToTheirs(checkTicket(english, dismissed) ?? []);
+  return {
+    checked: true,
+    findings,
+    otherLanguage: true,
+    longParagraph: hasLongParagraph(english, findings),
+  };
 }
 
 type Named = Partial<Ticket> & { title: string; parent?: string | null | undefined };

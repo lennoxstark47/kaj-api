@@ -1,5 +1,6 @@
 import { pino } from 'pino';
 import { GithubError } from '../services/github/api.js';
+import { OpenRouterError } from '../services/ai/errors.js';
 
 export const log = pino({ level: process.env.LOG_LEVEL ?? 'info' });
 
@@ -18,6 +19,7 @@ export function safeError(error: unknown) {
     errorName: name,
     // Holds only the status and the kind of request.
     github: error instanceof GithubError ? error.message : undefined,
+    openrouter: error instanceof OpenRouterError ? error.message : undefined,
     code: db.code,
     constraint: db.constraint,
     table: db.table,

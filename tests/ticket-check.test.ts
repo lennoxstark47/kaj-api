@@ -209,6 +209,9 @@ describe('what is said', () => {
     expect(check({ type: 'epic' })).toBeNull();
     expect(check({ type: 'subtask' })).toBeNull();
     expect(check({ title: 'অর্ডার পেজ', description: 'আরও ভালো করুন' })).toBeNull();
+    // Mixed, with longer words in English. The ones that say what to do aren't.
+    const mixed = 'Refund হলে order history তে দেখাতে হবে, যাতে customer আর support এ ফোন না করে।';
+    expect(check({ title: 'Order history তে refund দেখানো', description: mixed })).toBeNull();
     // An English ticket about Bangla is still an English one.
     expect(kinds({ description: 'The address কলকাতা is cut off on the slip.' })).toEqual(['end']);
   });
@@ -235,12 +238,14 @@ describe('through the API', () => {
         .expect(200)
     ).body as z.infer<typeof ticketCheck>;
 
+  const unchecked = { checked: false, findings: [], otherLanguage: false, longParagraph: false };
+
   it('answers, and says when it can’t judge', async () => {
     const answer = await ask();
     expect(answer.checked).toBe(true);
     expect(answer.findings.map((finding) => finding.kind)).toEqual(['end', 'short']);
     expect((await ask(world.developer, { dismissed: ['end'] })).findings).toHaveLength(1);
-    expect(await ask(world.developer, { type: 'epic' })).toEqual({ checked: false, findings: [] });
+    expect(await ask(world.developer, { type: 'epic' })).toEqual(unchecked);
   });
 
   it('is turned off by a project manager, and history says so', async () => {
@@ -249,7 +254,7 @@ describe('through the API', () => {
     }
     const { body } = await world.manager.patch(path(), { ticketCheck: false }).expect(200);
     expect(body.ticketCheck).toBe(false);
-    expect(await ask()).toEqual({ checked: false, findings: [] });
+    expect(await ask()).toEqual(unchecked);
     // Saying the same again is no change.
     await world.manager.patch(path(), { ticketCheck: false }).expect(200);
     const history = await world.manager.get(`${path()}/activity`).expect(200);

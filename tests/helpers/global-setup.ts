@@ -38,7 +38,7 @@ export default async function setup(project: TestProject) {
   await owner.end();
   project.provide('db', urls);
   project.provide('mailDir', join(dir, 'mail'));
-  project.provide('firstPort', 20_000 + 2 * randomInt(5_000));
+  project.provide('firstPort', 20_000 + 3 * randomInt(4_000));
   // Made for this run. It opens nothing.
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   project.provide('githubKey', privateKey.export({ type: 'pkcs1', format: 'pem' }).toString());

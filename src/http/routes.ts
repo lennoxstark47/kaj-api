@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
+import * as ai from '../services/ai/settings.js';
 import * as auth from '../services/auth.js';
 import * as rules from '../services/automation/rules.js';
 import * as ruleLog from '../services/automation/log.js';
@@ -18,6 +19,7 @@ import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
 import * as suggestions from '../services/suggestions/suggest.js';
 import * as ticketCheck from '../services/ticket-check/check.js';
+import { writeForMe } from '../services/ticket-check/write.js';
 import * as time from '../services/time.js';
 import * as timesheets from '../services/timesheets.js';
 import * as tokens from '../services/tokens.js';
@@ -231,6 +233,26 @@ export const routes: Route[] = [
     'people.manage',
     { summary: 'Withdraw an invitation', params: idParam },
     ({ params }, ctx) => people.withdrawInvitation(ctx, params.id),
+  ),
+
+  // AI
+  workspaceRoute(
+    'get',
+    '/ai/settings',
+    'workspace.integrations',
+    { summary: 'Whether AI is on, its models, and what it cost', response: c.aiSettings },
+    (_call, ctx) => ai.getAiSettings(ctx),
+  ),
+  workspaceRoute(
+    'patch',
+    '/ai/settings',
+    'workspace.integrations',
+    {
+      summary: 'Turn AI on or off, replace the key, change the models or the limit',
+      body: c.updateAiSettingsBody,
+      response: c.aiSettings,
+    },
+    ({ body }, ctx) => ai.updateAiSettings(ctx, body),
   ),
 
   // GitHub
@@ -559,6 +581,30 @@ export const routes: Route[] = [
       response: c.ticketCheck,
     },
     ({ params, body }, ctx) => ticketCheck.check(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/ticket-check/translated',
+    'ai.use',
+    {
+      summary: 'The same for an issue in another language. AI translates it for the check',
+      params: keyParam,
+      body: c.ticketCheckBody,
+      response: c.ticketCheck,
+    },
+    ({ params, body }, ctx) => ticketCheck.checkTranslated(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/ticket-check/write',
+    'ai.use',
+    {
+      summary: 'Draft a “done when” line, or split a paragraph, with AI',
+      params: keyParam,
+      body: c.writeForMeBody,
+      response: c.writtenForMe,
+    },
+    ({ params, body }, ctx) => writeForMe(ctx, params.key, body),
   ),
   workspaceRoute(
     'get',

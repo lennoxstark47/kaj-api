@@ -18,6 +18,7 @@ import {
   workspaces,
 } from '../db/schema.js';
 import { record } from './activity.js';
+import { aiIsOn } from './ai/settings.js';
 import { pauseRulesOf } from './automation/pausing.js';
 import { startSession, verifyPassword } from './auth.js';
 import type { Ctx } from './context.js';
@@ -33,16 +34,17 @@ const invitationLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
 export async function getWorkspace(ctx: Ctx) {
   requirePermission(ctx, 'workspace.view');
-  const [row] = await withWorkspace(ctx, (tx) =>
-    tx
+  const row = await withWorkspace(ctx, async (tx) => {
+    const [found] = await tx
       .select({
         slug: workspaces.slug,
         name: workspaces.name,
         timeZone: workspaces.timeZone,
         mcpEnabled: workspaces.mcpEnabled,
       })
-      .from(workspaces),
-  );
+      .from(workspaces);
+    return found && { ...found, ai: await aiIsOn(tx) };
+  });
   if (!row) throw notFound('This workspace');
   return { ...row, role: ctx.workspaceRole, permissions: permissionsInWorkspace(ctx) };
 }

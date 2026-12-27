@@ -3,9 +3,9 @@ import type { issueType, ticketFinding } from '../../contract/index.js';
 
 /*
  * What could be clearer in a ticket, found by patterns. No model is asked. The words are the list in
- * docs/phases/phase-12.md, which the user chose after a trial on real tickets. They are English. Other
- * languages will be translated first, in phase 13. Until then Kaj says nothing about such a ticket,
- * which is better than saying something wrong.
+ * docs/phases/phase-12.md, which the user chose after a trial on real tickets. They are English. A
+ * ticket in another language is translated first, if someone asks for it: see translate.ts. Until then
+ * Kaj says nothing about it, which is better than saying something wrong.
  */
 
 type IssueType = z.infer<typeof issueType>;
@@ -18,6 +18,8 @@ const fewestPieces = 3;
 /** As many as an issue is offered at once. A longer list is better split by a person. */
 const mostPieces = 20;
 const longestTitle = 255;
+/** A paragraph from here on may hold several pieces of work that patterns don't see. */
+const longParagraph = { words: 40, sentences: 3 };
 
 const saysEnd =
   /(?<![\p{L}\p{N}])(?:done when|finished when|acceptance|check|expected|wanted|should|must|can['’]t|so that)(?![\p{L}\p{N}])/iu;
@@ -101,8 +103,8 @@ const withoutMarks = (text: string) =>
     .replace(/^\s*\d+(?:\.\d+)+\s+/, '')
     .trim();
 
-function asTitle(text: string) {
-  const plain = withoutMarks(text).replace(/[\s.!;,:]+$/u, '');
+export function asTitle(text: string) {
+  const plain = withoutMarks(text).replace(/[\s.!;,:।॥]+$/u, '');
   const title = plain.charAt(0).toUpperCase() + plain.slice(1);
   return title.length > longestTitle ? `${title.slice(0, longestTitle - 1).trimEnd()}…` : title;
 }
@@ -144,11 +146,41 @@ function findPieces(lines: Line[]) {
 
 const asTitles = (texts: string[]) => [...new Set(texts.map(asTitle))].slice(0, mostPieces);
 
-/** Whether Kaj can say anything about this text: most of its letters must be Latin ones. */
-function canRead(text: string) {
+const wordsIn = (text: string) =>
+  text.match(/[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu)?.length ?? 0;
+
+/** Whether a model could find pieces of work that patterns can't, so that it is worth offering. */
+export function hasLongParagraph({ type, description }: Ticket, findings: Finding[]) {
+  if (type === 'bug' || type === 'epic' || type === 'subtask') return false;
+  if (findings.some((finding) => finding.kind === 'pieces')) return false;
+  const text = splitEmptyLabels(readLines(description))
+    .filled.map((line) => (line.label || listItem.test(line.text) ? '' : line.text))
+    .join('\n');
+  return text
+    .split(/\n\s*\n/)
+    .some(
+      (paragraph) =>
+        wordsIn(paragraph) >= longParagraph.words &&
+        paragraph.split(/(?<=[.!?])\s+/u).length >= longParagraph.sentences,
+    );
+}
+
+/** Whether most of the letters are Latin ones. */
+export function isLatin(text: string) {
   const letters = text.match(/\p{L}/gu)?.length ?? 0;
   const latin = text.match(/\p{Script=Latin}/gu)?.length ?? 0;
   return letters === 0 || latin * 2 >= letters;
+}
+
+/**
+ * Whether Kaj can say anything about this text. A few names in another script don't matter. In a
+ * mixed sentence, such as "Refund হলে order history তে দেখাতে হবে", the English words are longer, but
+ * the ones that say what to do are not English. So words are counted, not letters.
+ */
+export function canRead(text: string) {
+  const words = text.match(/[\p{L}\p{M}]+/gu) ?? [];
+  const others = words.filter((word) => !isLatin(word)).length;
+  return others * 4 <= words.length;
 }
 
 /**
@@ -216,8 +248,7 @@ export function checkTicket(ticket: Ticket, dismissed: Finding['kind'][] = []): 
     });
   }
   // Words in code count here, so a ticket that names a function isn't called short for it.
-  const counted = `${ticket.title} ${text}`.match(/[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu);
-  if ((counted?.length ?? 0) < fewestWords) {
+  if (wordsIn(`${ticket.title} ${text}`) < fewestWords) {
     found.push({
       kind: 'short',
       title: 'It’s very short',

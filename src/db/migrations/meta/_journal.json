@@ -134,6 +134,13 @@
       "when": 1798354497625,
       "tag": "0018_ticket_check",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798375279069,
+      "tag": "0019_ai",
+      "breakpoints": true
     }
   ]
 }

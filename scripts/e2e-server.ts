@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { generateNKeysBetween } from 'fractional-indexing';
 import pg from 'pg';
 import { githubSettings, sampleGithub, startGithubForBrowsers } from './e2e-github.js';
+import { startOpenRouterForBrowsers } from './e2e-openrouter.js';
 import { freePort, startPostgres } from './postgres.js';
 
 // For the web app's browser tests: a new database with sample data and the real server.
@@ -29,14 +30,16 @@ Object.assign(process.env, {
   LOG_LEVEL: 'warn',
   ...githubSettings(),
 });
+const openRouter = await startOpenRouterForBrowsers();
 const { startServer } = await import('../src/server.js');
 const { connect, disconnect } = await import('../src/db/client.js');
 const { seed } = await import('./seed-data.js');
 const { createWorkspace } = await import('../src/services/workspace-admin.js');
 connect(db.app);
 await seed(db.owner, 'sample password');
-// Empty customers: two for the test that both can create a project called MED, one to connect GitHub.
-for (const name of ['North', 'South', 'West']) {
+// Empty customers: two for the test that both can create a project called MED, one to connect GitHub,
+// and one to turn AI on.
+for (const name of ['North', 'South', 'West', 'Lake']) {
   const slug = name.toLowerCase();
   const admin = {
     email: `${slug}@example.com`,
@@ -99,7 +102,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     stopping = true;
     void server
       .close()
-      .then(() => onGithub.github.stop())
+      .then(() => Promise.all([onGithub.github.stop(), openRouter.stop()]))
       .then(() => db.stop())
       .then(() => process.exit(0));
   });

@@ -29,6 +29,8 @@ const projectPermissions = {
   'development.view': ['developer', 'manager'],
   // Who could take an issue, from how others like it went. It tells about colleagues and pull requests.
   'suggestion.view': ['developer', 'manager'],
+  // Anything that spends tokens. The workspace pays for it, and the text goes to a model.
+  'ai.use': ['developer', 'manager'],
   // A card that moves by itself shouldn't be a mystery to those who work on it.
   'automation.view': ['developer', 'manager'],
   'automation.manage': ['manager'],
