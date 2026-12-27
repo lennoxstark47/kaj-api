@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { readdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -26,7 +27,9 @@ async function withClient(
   revision: string,
   work: (client: Client) => Promise<void>,
 ) {
-  const server = app.listen(0);
+  // The address that is called below. On all addresses, another program could have this one's port.
+  const server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const { port } = server.address() as AddressInfo;
     const client = new Client(
