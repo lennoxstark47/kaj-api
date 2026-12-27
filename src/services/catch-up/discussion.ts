@@ -35,7 +35,7 @@ const job: Job<Answer> = {
     'You help someone who hasn’t followed the discussion on a ticket of a software team. Say what was decided, and what is still open.',
     'You get JSON: the title, and the comments from oldest to newest. n is the number of a comment. by is a number for the person who wrote it.',
     'decided: what people settled and nobody changed later. It says how something will be. A proposal, a wish or a question is not a decision until someone else agrees. If a later comment changes a decision, give only the new one. Leave out what was built, done, tested, approved or reported: that is news, not a decision.',
-    'open: what is not settled, not known or not solved yet. A question that nobody answered is open, and so is one that was put off or that someone still has to decide: say who, if the comments do. Leave out what a later comment settled or solved: that belongs in decided, or in neither.',
+    'open: what is not settled, not known or not solved yet. A question that nobody answered is open, and so is one that was put off or that someone still has to decide: say who, if the comments do. Leave out what a later comment settled or solved: that belongs in decided, or in neither. What someone will do next is not open by itself, such as "I will ask Finance on Monday" or "I will look tomorrow": never give it a sentence of its own.',
     'At most 4 of each, the most important first. Say each thing once, in one list only. An empty list if there are none. That is a good answer: never fill a list with something less certain.',
     'text: one sentence of at most 25 words that is understood without the comments. Don’t say who said it, and don’t mention comment numbers.',
     'from: the numbers of all comments that show it is true, at most 3.',
@@ -66,6 +66,20 @@ function inTheirScript(words: string, theirs: string[]) {
   const all = theirs.join('\n');
   if (scripts.some((script) => script.test(words) && !script.test(all))) return false;
   return theirs.some(isLatin) || /(?!\p{Script=Latin})\p{L}/u.test(words);
+}
+
+const wordsIn = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [];
+/**
+ * Whether a sentence in Latin letters is in the language of the discussion. A small model once answered
+ * English comments in German. That shared at most 6% of its words with them, and right answers at
+ * least 30%, so this needs no list of words for any language.
+ */
+const leastShared = 0.15;
+function inTheirLanguage(words: string, known: Set<string>) {
+  const own = wordsIn(words);
+  return (
+    !isLatin(words) || own.filter((word) => known.has(word)).length >= own.length * leastShared
+  );
 }
 
 /** What to ask, and what is kept of the answer. Newest comment first. Also used by scripts/ai. */
@@ -100,6 +114,7 @@ export function prepareDiscussion(
     })),
   });
   const { restore } = forModel('', taken);
+  const known = new Set(wordsIn([cleanTitle, ...sent.map((one) => one.text)].join('\n')));
 
   const good = (given: Answer['decided']) => {
     const kept: { text: string; from: number[] }[] = [];
@@ -111,7 +126,7 @@ export function prepareDiscussion(
       // Only what is in the comments it names. Someone who follows the link must find it there.
       const theirs = from.map((n) => sent[n - 1]!.text);
       if (madeUp(words, [cleanTitle, ...theirs].join('\n')).length > 0) continue;
-      if (!inTheirScript(words, theirs)) continue;
+      if (!inTheirScript(words, theirs) || !inTheirLanguage(words, known)) continue;
       const shown = restore(words);
       if (!kept.some((other) => other.text === shown)) kept.push({ text: shown, from });
     }

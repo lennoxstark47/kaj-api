@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { app } from './helpers/world.js';
 import request from 'supertest';
 import { config } from '../src/config.js';
@@ -215,28 +215,51 @@ describe('changes', () => {
 });
 
 describe('the list of models', () => {
-  it('is read once a day, and says when one is gone or costs more', async () => {
-    forgetCatalogue();
-    const world = await createWorld();
+  const [first, second] = ['deepseek/deepseek-v4.1-flash-1214', 'qwen/qwen4-35b-a3b'] as const;
+  const same = { model: second, in: 0.02, out: 0.15 };
+  let world: World;
+  beforeAll(async () => {
+    world = await createWorld();
     await turnOnAi(world);
-    const problems = async () => (await world.admin.get(settings(world))).body.problems;
-    router.state.prices = new Map([
-      ['deepseek/deepseek-v4.1-flash-1214', [0.02, 0.1]],
-      ['qwen/qwen4-35b-a3b', [0.02, 0.15]],
-    ]);
-    router.asked.length = 0;
+  });
+  beforeEach(() => forgetCatalogue());
+  afterAll(() => forgetCatalogue());
+  const problems = async () => (await world.admin.get(settings(world))).body.problems;
+
+  it('is read once a day, and says when one is gone or costs more', async () => {
+    router.state.offers = [{ model: first, in: 0.02, out: 0.1 }, same];
     const now = Date.now();
     await readCatalogue(now);
     await readCatalogue(now + 23 * 3_600_000);
-    expect(router.asked).toEqual([{ path: '/api/v1/models', key: undefined, body: null }]);
+    expect(router.asked).toEqual([{ path: '/api/v1/endpoints/zdr', key: undefined, body: null }]);
     expect(await problems()).toEqual([]);
 
-    router.state.prices = new Map([['qwen/qwen4-35b-a3b', [0.05, 0.15]]]);
+    router.state.offers = [{ model: second, in: 0.05, out: 0.15 }];
     await readCatalogue(now + 25 * 3_600_000);
     expect(await problems()).toEqual([
-      { model: 'deepseek/deepseek-v4.1-flash-1214', problem: 'gone' },
-      { model: 'qwen/qwen4-35b-a3b', problem: 'dearer' },
+      { model: first, problem: 'gone' },
+      { model: second, problem: 'dearer' },
     ]);
+  });
+
+  it('looks at every provider that Kaj may use, and at no other', async () => {
+    const cheap = { model: first, in: 0.02, out: 0.1 };
+    // One that asks more doesn't matter while another asks the same as before.
+    router.state.offers = [{ model: first, in: 0.15, out: 0.6 }, cheap, same];
+    await readCatalogue();
+    expect(await problems()).toEqual([]);
+
+    // The cheap one ignores the schema, so Kaj's questions never go there.
+    const dearer = { model: first, in: 0.04, out: 0.3 };
+    router.state.offers = [{ ...cheap, supports: ['max_tokens', 'temperature'] }, dearer, same];
     forgetCatalogue();
+    await readCatalogue();
+    expect(await problems()).toEqual([{ model: first, problem: 'dearer' }]);
+
+    // Above the most that Kaj pays, it is as good as gone.
+    router.state.offers = [{ model: first, in: 0.15, out: 0.6 }, same];
+    forgetCatalogue();
+    await readCatalogue();
+    expect(await problems()).toEqual([{ model: first, problem: 'gone' }]);
   });
 });

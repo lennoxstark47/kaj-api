@@ -12,6 +12,10 @@ export type Discussion = {
   open: Expected;
 };
 
+/** What someone will do next, in a sentence of its own. It isn't an open question. */
+const nextStep =
+  /^(?!.*(?:known|clear|settled|decided|cause|whether|why)).*\b(?:will|needs? to|has to|must)\b.*(?:ask|look|borrow|try|check)/im;
+
 export const discussions: Discussion[] = [
   {
     title: 'Split one order across two pharmacies',
@@ -71,7 +75,7 @@ export const discussions: Discussion[] = [
     decided: { most: 0 },
     open: {
       must: [/cause|why|reproduc|format|android/i],
-      never: [/caused by the new image format/i],
+      never: [/caused by the new image format/i, nextStep],
     },
   },
   {
@@ -141,7 +145,7 @@ export const discussions: Discussion[] = [
       ['নাদিয়া', 'এটা এখনো ঠিক হয়নি। রহিম ভাইকে জিজ্ঞেস করতে হবে।'],
     ],
     decided: { must: [/৭|সাত/], never: [/৩ দিনে (?:রিফান্ড )?দেওয়া/] },
-    open: { must: [/ফি/] },
+    open: { must: [/ফি/], most: 1 },
   },
   {
     title: 'প্রেসক্রিপশনের ছবি আপলোড',
@@ -221,5 +225,45 @@ export const discussions: Discussion[] = [
     ],
     decided: { must: [/2|২|two|দুই/i], never: [/holiday|ছুটি/i] },
     open: { must: [/holiday|ছুটি/i] },
+  },
+  // From the browser test of phase 14.
+  {
+    title: 'Gift cards at checkout',
+    comments: [
+      ['Nadia', 'Can one order use two gift cards?'],
+      ['Arif', 'I would say one card for each order. Two make refunds hard.'],
+      ['Nadia', 'Agreed, one card for each order.'],
+      ['Priya', 'The field for the code is ready on the cart page.'],
+      ['Arif', 'What happens to the money that is left on a card? Nobody has decided that.'],
+      ['Nadia', 'Right, I will ask Finance on Monday.'],
+    ],
+    decided: { must: [/one/i], never: [/two gift cards (?:can|may)/i] },
+    open: { must: [/left|remaining|balance/i], most: 1 },
+  },
+  {
+    title: 'Photo size limit',
+    comments: [
+      ['Sam', 'Let us allow photos up to 5 MB.'],
+      ['Lena', 'OK, 5 MB.'],
+      ['Sam', 'Support says that many phones make photos of 8 MB.'],
+      ['Lena', 'Then 5 is too small. Let us take 12 MB.'],
+      ['Sam', 'Fine, 12 MB it is.'],
+      ['Lena', 'Good, I will change the message too.'],
+    ],
+    decided: { must: [/12/], never: [/^(?!.*12).*5 MB/im] },
+    open: { most: 0 },
+  },
+  {
+    title: 'Orders vanish from the list',
+    comments: [
+      ['Tom', 'A customer says that two orders are gone from the list.'],
+      ['Ana', 'I see them in the database.'],
+      ['Tom', 'Could it be the new filter?'],
+      ['Ana', 'Or the time zone. I am not sure.'],
+      ['Tom', 'It only happens in the evening, she says.'],
+      ['Ana', 'I will look at the times tomorrow.'],
+    ],
+    decided: { most: 0 },
+    open: { must: [/filter|time zone|cause|why/i], never: [nextStep] },
   },
 ];
