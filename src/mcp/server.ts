@@ -1,7 +1,7 @@
 import { createMcpHandler, McpServer, type AuthInfo } from '@modelcontextprotocol/server';
 import type { Ctx } from '../services/context.js';
 import { readScope, writeScope } from '../services/tokens.js';
-import { hints, runTool, type Tool } from './tool.js';
+import { hints, published, runTool, type Tool } from './tool.js';
 import { tools } from './tools.js';
 
 const instructions = `Kaj is where this team plans and tracks its work: projects, and the issues in them. You act for one person in one workspace, with their access, and every change is recorded as made by Claude for that person.
@@ -28,7 +28,9 @@ export function createToolServer(onUnexpected: (error: unknown, ctx?: Ctx) => vo
         {
           instructions,
           capabilities: { tools: { listChanged: false } },
-          // The list is the same for everyone and only changes with a new version of Kaj.
+          // The list is the same for everyone and only changes with a new version of Kaj. A shorter time
+          // wouldn't help a connection that is open during an update: a client checks answers against
+          // the list it has, however old, until it asks for a new one. See published() for that.
           cacheHints: {
             'tools/list': { ttlMs: hour, cacheScope: 'private' },
             'server/discover': { ttlMs: hour, cacheScope: 'private' },
@@ -42,7 +44,7 @@ export function createToolServer(onUnexpected: (error: unknown, ctx?: Ctx) => vo
             title: tool.title,
             description: tool.description,
             inputSchema: tool.input,
-            outputSchema: tool.output,
+            outputSchema: published(tool.output),
             annotations: hints[tool.kind],
             scopeChallenge: ({ authInfo }) => missingScopes(tool.kind, authInfo),
           },

@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { log } from '../src/http/log.js';
 import { hints } from '../src/mcp/tool.js';
 import { tools } from '../src/mcp/tools.js';
@@ -17,6 +18,32 @@ beforeAll(async () => {
   world = await createWorld();
 });
 const list = (token?: string) => send(token, 'tools/list');
+
+const revisions = ['2025-11-25', '2026-07-28'];
+/** Connects the official client, which checks each answer against the list of tools it was given. */
+async function withClient(
+  token: string,
+  revision: string,
+  work: (client: Client) => Promise<void>,
+) {
+  const server = app.listen(0);
+  try {
+    const { port } = server.address() as AddressInfo;
+    const client = new Client(
+      { name: 'test', version: '1' },
+      { versionNegotiation: { mode: revision === '2026-07-28' ? { pin: revision } : 'legacy' } },
+    );
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }),
+    );
+    await work(client);
+    await client.close();
+  } finally {
+    server.close();
+  }
+}
 
 describe('access tokens', () => {
   it('are shown once, and only a hash is stored', async () => {
@@ -189,28 +216,88 @@ describe('POST /mcp', () => {
   });
 
   // The oldest and newest that Claude Code speaks, through the official client.
-  it.each(['2025-11-25', '2026-07-28'])('serves a client on revision %s', async (revision) => {
+  it.each(revisions)('serves a client on revision %s', async (revision) => {
     const { token } = await newAccessToken(world.developer, world);
-    const server = app.listen(0);
-    try {
-      const { port } = server.address() as AddressInfo;
-      const client = new Client(
-        { name: 'test', version: '1' },
-        { versionNegotiation: { mode: revision === '2026-07-28' ? { pin: revision } : 'legacy' } },
-      );
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
-          requestInit: { headers: { authorization: `Bearer ${token}` } },
-        }),
-      );
+    await withClient(token, revision, async (client) => {
       const listed = await client.listTools();
       expect(listed.tools.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
       const answer = await client.callTool({ name: 'get_workspace', arguments: {} });
       expect(answer.structuredContent).toMatchObject({ you: { name: 'Developer' } });
-      await client.close();
+    });
+  });
+});
+
+describe('an answer that gains a field in an update', () => {
+  type Issues = z.ZodObject<{ issues: z.ZodArray<z.ZodObject> }>;
+  const input = (title: string) => ({ project: 'MED', issues: [{ title }] });
+
+  /** The next version of create_issues, which says more at the top and in each issue. */
+  async function updated(declared: boolean, work: () => Promise<void>) {
+    const index = tools.findIndex((tool) => tool.name === 'create_issues');
+    const now = tools[index]!;
+    const output = now.output as Issues;
+    const added = z.string();
+    tools[index] = {
+      ...now,
+      output: declared
+        ? output.extend({ added, issues: z.array(output.shape.issues.element.extend({ added })) })
+        : output,
+      run: async (ctx, sent) => {
+        const answer = (await now.run(ctx, sent)) as z.output<Issues>;
+        const issues = answer.issues.map((issue) => ({ ...issue, added: 'in the list' }));
+        return { ...answer, added: 'at the top', issues };
+      },
+    };
+    try {
+      await work();
     } finally {
-      server.close();
+      tools[index] = now;
     }
+  }
+
+  it.each(revisions)('is accepted by a client that connected before, on %s', async (revision) => {
+    const { token } = await newAccessToken(world.developer, world);
+    await withClient(token, revision, async (client) => {
+      await client.listTools();
+      await updated(true, async () => {
+        const answer = await client.callTool({ name: 'create_issues', arguments: input('New') });
+        expect(answer.structuredContent).toMatchObject({
+          added: 'at the top',
+          issues: [{ title: 'New', added: 'in the list' }],
+        });
+      });
+    });
+  });
+
+  it('is published as open, at every level of every tool', async () => {
+    const { token } = await newAccessToken(world.viewer, world);
+    const { body } = await list(token);
+    const closed: string[] = [];
+    const look = (part: unknown, path: string) => {
+      if (typeof part !== 'object' || part === null) return;
+      if ((part as { additionalProperties?: unknown }).additionalProperties === false) {
+        closed.push(path);
+      }
+      for (const [key, value] of Object.entries(part)) look(value, `${path}.${key}`);
+    };
+    for (const { name, outputSchema } of body.result.tools) {
+      expect(outputSchema, name).toMatchObject({ type: 'object', properties: {} });
+      look(outputSchema, name);
+    }
+    expect(closed).toEqual([]);
+  });
+
+  it('is never sent before the tool declares it', async () => {
+    const claude = await claudeOf(world.developer, world);
+    await updated(false, async () => {
+      const { body } = await send(claude.token, 'tools/call', {
+        name: 'create_issues',
+        arguments: input('Undeclared'),
+      });
+      expect(body.result.structuredContent.issues).toHaveLength(1);
+      expect(JSON.stringify(body)).toContain('Undeclared');
+      expect(JSON.stringify(body)).not.toMatch(/added|at the top|in the list/);
+    });
   });
 });
 
