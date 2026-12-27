@@ -203,6 +203,30 @@ export const ticketCheckBody = z.object({
   /** What the person doesn't want to hear about this one again. */
   dismissed: z.array(findingKind).max(20).default([]),
 });
+/** What a model should draft from the text: when it is done, or which pieces of work are in it. */
+export const writeForMeBody = ticketCheckBody
+  .omit({ dismissed: true })
+  .extend({ want: z.enum(['end', 'pieces']) });
+const aiModel = z.string().max(100);
+export const updateAiSettingsBody = z
+  .object({
+    enabled: z.boolean(),
+    /** Can be replaced or taken away, but never read back. */
+    key: z
+      .string()
+      .trim()
+      .min(20, 'Enter the whole key')
+      .max(300, 'This is too long for a key')
+      .regex(/^[\x21-\x7e]+$/, 'A key has no spaces')
+      .nullable(),
+    first: aiModel,
+    second: aiModel,
+    monthlyLimitCents: z
+      .int('Enter an amount in cents')
+      .min(0, 'Enter 0 or more')
+      .max(100_000, 'Enter $1,000 or less'),
+  })
+  .partial();
 export const boardQuery = z.object({
   /** Separated by commas. Epics and subtasks are left out unless asked for. */
   types: z
@@ -677,6 +701,24 @@ export const workspace = workspaceSummary.extend({
   permissions: z.array(z.string()),
   /** Whether Claude may connect. */
   mcpEnabled: z.boolean(),
+  /** Whether an admin turned AI on. Without it, buttons that need a model aren't shown. */
+  ai: z.boolean(),
+});
+export const aiSettings = z.object({
+  enabled: z.boolean(),
+  /** Who saved it and when. Never the key itself. */
+  key: z.object({ setBy: z.object({ id, name: z.string() }), setAt: when }).nullable(),
+  first: z.string(),
+  /** Asked once when the first one fails. */
+  second: z.string(),
+  choices: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** A chosen model that disappeared, or costs more than when it was chosen. */
+  problems: z.array(z.object({ model: z.string(), problem: z.enum(['gone', 'dearer']) })),
+  monthlyLimitCents: z.int(),
+  /** Dollars, with fractions of a cent. */
+  spentThisMonth: z.number(),
+  /** Such as 2026-12. Months begin at midnight in UTC. */
+  month: z.string(),
 });
 /** A page on GitHub to open next. */
 export const githubAddress = z.object({ url: z.string() });
@@ -1105,6 +1147,21 @@ export const ticketCheck = z.object({
   checked: z.boolean(),
   /** At most three, the most useful first. */
   findings: z.array(ticketFinding),
+  /** It isn't checked because it is in another language. With AI it can be translated and checked. */
+  otherLanguage: z.boolean(),
+  /** A long paragraph that patterns can't split. With AI it can be. */
+  longParagraph: z.boolean(),
+});
+/**
+ * A draft to edit. If the text doesn't say enough, there is only a question. All are empty when there
+ * is nothing to split.
+ */
+export const writtenForMe = z.object({
+  /** To put at the end of the description. */
+  line: z.string().nullable(),
+  /** What could each be a subtask. */
+  pieces: z.array(z.string()),
+  question: z.string().nullable(),
 });
 const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean(), rule: byRule });
 export const comment = entry.extend({

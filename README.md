@@ -35,6 +35,7 @@ Emails are written to `.outbox` instead of being sent. Look there for invitation
 | `npm run dev`         | The API alone, using `.env`                                               |
 | `npm run openapi`     | Rewrites `openapi.json`. Then run `npm run api:types` in `kaj-web`        |
 | `npm run db:generate` | Writes a migration after a change to `src/db/schema.ts`                   |
+| `npm run ai:compare`  | Asks AI models the same questions and counts right answers. Costs a cent  |
 | `npm run kaj`         | Lists the commands that create, suspend and resume a workspace            |
 
 ## Connect Claude Code

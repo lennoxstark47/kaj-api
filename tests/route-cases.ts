@@ -173,6 +173,14 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     }),
     expect: { ...everyone(404), developer: 204 },
   },
+  'GET /ai/settings': {
+    request: (w) => ({ path: `${w.base}/ai/settings` }),
+    expect: adminsOnly(200),
+  },
+  'PATCH /ai/settings': {
+    request: (w) => ({ path: `${w.base}/ai/settings`, body: { monthlyLimitCents: 300 } }),
+    expect: adminsOnly(200),
+  },
   'GET /github': { request: (w) => ({ path: `${w.base}/github` }), expect: adminsOnly(200) },
   'POST /github/connect': {
     request: (w) => ({ path: `${w.base}/github/connect` }),
@@ -432,6 +440,21 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       body: { title: 'Refunds', type: 'task' },
     }),
     expect: issueWriters(200),
+  },
+  // With AI off, those who may use it hear that it is off. The others hear what they always do.
+  'POST /projects/:key/ticket-check/translated': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/ticket-check/translated`,
+      body: { title: 'টাকা ফেরত', type: 'task' },
+    }),
+    expect: issueWriters(409),
+  },
+  'POST /projects/:key/ticket-check/write': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/ticket-check/write`,
+      body: { title: 'Refunds', type: 'task', want: 'end' },
+    }),
+    expect: issueWriters(409),
   },
   'GET /projects/:key/sprints': {
     request: (w) => ({ path: `${w.base}/projects/MED/sprints` }),

@@ -40,6 +40,10 @@ const tablePrivileges: Record<string, string> = {
   pull_request_tries: 'select, insert, update (result, happened_at)',
   issue_pull_requests: 'select, insert, update (added_by_hand, removed_by_hand), delete',
   github_sign_ins: 'select, insert, delete',
+  ai_settings:
+    'select, insert, update (enabled, key_encrypted, key_set_by, key_set_at, monthly_limit_cents, models, updated_at)',
+  ai_requests: 'select, insert, update (model, tokens_in, tokens_out, cost, result, milliseconds)',
+  ai_answers: 'select, insert, update (answer, expires_at)',
   github_deliveries: '', // only through functions
   github_new_installations: '', // only through functions
 };

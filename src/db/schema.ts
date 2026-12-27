@@ -9,6 +9,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgPolicy,
   pgTable,
   text,
@@ -18,6 +19,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { RuleAction, RuleCondition, RuleTrigger } from '../contract/index.js';
+import type { OwnChoice } from '../services/ai/models.js';
 import type { RunDetails } from '../services/automation/details.js';
 
 /**
@@ -1178,6 +1180,90 @@ export const githubSignIns = pgTable(
       columns: [t.workspaceId, t.userId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
     }),
+    inWorkspace(),
+  ],
+);
+
+/** One row for each workspace that has opened the page. Without one, AI is off. */
+export const aiSettings = pgTable(
+  'ai_settings',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId()
+      .references(() => workspaces.id)
+      .unique(),
+    enabled: boolean('enabled').notNull().default(false),
+    /** Its OpenRouter key. See services/ai/key.ts. Never in an answer, a log or an export. */
+    keyEncrypted: text('key_encrypted'),
+    keySetBy: uuid('key_set_by'),
+    keySetAt: at('key_set_at'),
+    monthlyLimitCents: integer('monthly_limit_cents').notNull().default(500),
+    /** Empty where Kaj's own choice for each job is used. */
+    models: jsonb('models').$type<OwnChoice>().notNull().default({}),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'ai_settings_key_set_by',
+      columns: [t.workspaceId, t.keySetBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('ai_settings_on', sql`not enabled or key_encrypted is not null`),
+    check(
+      'ai_settings_key',
+      sql`(key_encrypted is null) = (key_set_by is null) and (key_encrypted is null) = (key_set_at is null)`,
+    ),
+    check('ai_settings_limit', sql`monthly_limit_cents between 0 and 100000`),
+  ],
+);
+
+/** What was asked and what it cost. Never the text or the answer. */
+export const aiRequests = pgTable(
+  'ai_requests',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    userId: uuid('user_id').notNull(),
+    job: text('job').notNull(),
+    model: text('model').notNull(),
+    tokensIn: integer('tokens_in').notNull().default(0),
+    tokensOut: integer('tokens_out').notNull().default(0),
+    /** Dollars. The most it can cost while it is waiting, or if nobody knows. */
+    cost: numeric('cost', { precision: 14, scale: 10 }).notNull(),
+    result: text('result', { enum: ['waiting', 'done', 'shape', 'refused', 'failed'] }).notNull(),
+    milliseconds: integer('milliseconds'),
+  },
+  (t) => [
+    index('ai_requests_month').on(t.workspaceId, t.createdAt),
+    foreignKey({
+      name: 'ai_requests_person',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('ai_requests_cost', sql`cost >= 0`),
+    check('ai_requests_result', sql`result in ('waiting', 'done', 'shape', 'refused', 'failed')`),
+  ],
+);
+
+/** Answers that were paid for once, found by a keyed hash of the question. Kept for 30 days. */
+export const aiAnswers = pgTable(
+  'ai_answers',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    fingerprint: text('fingerprint').notNull(),
+    job: text('job').notNull(),
+    answer: jsonb('answer').notNull(),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    unique('ai_answers_question').on(t.workspaceId, t.fingerprint),
+    index('ai_answers_expires').on(t.expiresAt),
     inWorkspace(),
   ],
 );

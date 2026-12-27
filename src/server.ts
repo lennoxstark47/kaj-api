@@ -4,6 +4,8 @@ import { connect, disconnect } from './db/client.js';
 import { assertPoliciesApply } from './db/safety.js';
 import { createApp } from './http/app.js';
 import { log, safeError } from './http/log.js';
+import { forgetOldAnswers } from './services/ai/answers.js';
+import { readCatalogue } from './services/ai/catalogue.js';
 import { forgetOldRuns } from './services/automation/log.js';
 import { everyHour } from './services/hourly.js';
 import { forgetOldMessages } from './services/github/receive.js';
@@ -27,6 +29,8 @@ export async function startServer() {
   const stopHourly = [
     everyHour(fillAllDays, failed('could not save the daily sprint figures')),
     everyHour(forgetOldRuns, failed('could not forget what rules did 90 days ago')),
+    everyHour(forgetOldAnswers, failed('could not forget what AI answered 30 days ago')),
+    everyHour(readCatalogue, failed('could not read the list of AI models')),
     everyHour(removeFinishedJobs, failed('could not remove finished jobs')),
   ];
   if (githubSettings()) {

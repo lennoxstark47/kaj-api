@@ -83,6 +83,15 @@ beforeAll(async () => {
         world.projectId,
       ],
     );
+    await asOwner(
+      `with settings as (insert into ai_settings (workspace_id) values ($1)),
+       request as (
+         insert into ai_requests (workspace_id, user_id, job, model, cost, result)
+         values ($1, $2, 'write', 'a/model', 0.0001, 'done'))
+       insert into ai_answers (workspace_id, fingerprint, job, answer, expires_at)
+       values ($1, 'abc', 'write', '{}', now())`,
+      [world.workspaceId, world.admin.id],
+    );
     const token = await newAccessToken(world.manager, world);
     await asOwner(
       `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
@@ -127,6 +136,9 @@ const tenantTables = [
   'github_sign_ins',
   'automation_rules',
   'automation_runs',
+  'ai_settings',
+  'ai_requests',
+  'ai_answers',
 ];
 
 /** The database's own message. Drizzle wraps it. */

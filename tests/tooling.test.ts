@@ -94,15 +94,17 @@ describe('kaj workspace', () => {
   });
 });
 
-describe("the tests' stand-in for GitHub", () => {
-  const ports = [process.env.GITHUB_URL!, process.env.GITHUB_API_URL!].map((address) =>
-    Number(new URL(address).port),
-  );
-  it('has ports that no system hands out by itself', () => {
-    expect(new Set(ports).size).toBe(2);
+describe("the tests' stand-ins for GitHub and OpenRouter", () => {
+  const ports = [
+    process.env.GITHUB_URL!,
+    process.env.GITHUB_API_URL!,
+    process.env.OPENROUTER_URL!,
+  ].map((address) => Number(new URL(address).port));
+  it('have ports that no system hands out by itself', () => {
+    expect(new Set(ports).size).toBe(3);
     for (const port of ports) expect(port).toBeLessThan(32_768);
   });
-  it('says at once when its port is taken', async () => {
+  it('say at once when a port is taken', async () => {
     const other = createServer();
     await new Promise<void>((resolve) => other.listen(ports[0], '127.0.0.1', resolve));
     await expect(fakeGithub()).rejects.toThrow(/EADDRINUSE/);
@@ -114,6 +116,31 @@ describe('openapi.json', () => {
   it('matches the routes. If not, run npm run openapi', async () => {
     const saved: unknown = JSON.parse(await readFile('openapi.json', 'utf8'));
     expect(saved).toEqual(JSON.parse(JSON.stringify(openApiDocument(routes))));
+  });
+});
+
+describe('the lint rules', () => {
+  const eslint = new ESLint();
+  const problems = async (code: string, filePath: string) =>
+    (await eslint.lintText(code, { filePath }))[0]!.messages.map((message) => message.message);
+  const calls = [
+    "import { askOpenRouter } from './ai/openrouter.js';\nvoid askOpenRouter;\n",
+    "void fetch('https://openrouter.ai/api/v1/chat/completions');\n",
+    "import { config } from '../config.js';\nvoid fetch(`${config().OPENROUTER_URL}/x`);\n",
+  ];
+
+  it('let only services/ai/ call OpenRouter', async () => {
+    for (const code of calls) {
+      expect(await problems(code, 'src/services/names.ts'), code).toContainEqual(
+        expect.stringContaining('Only services/ai/ may call OpenRouter'),
+      );
+    }
+    const route =
+      "import { askOpenRouter } from '../services/ai/openrouter.js';\nvoid askOpenRouter;\n";
+    expect(await problems(route, 'src/http/routes.ts')).toContainEqual(
+      expect.stringContaining('Only services/ai/ may call OpenRouter'),
+    );
+    expect(await problems(calls[1]!, 'src/services/ai/openrouter.ts')).toEqual([]);
   });
 });
 

@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
 
 /**
- * Two ports for each test file, for its stand-in for GitHub. They are below 32768, where no system
+ * Three ports for each test file, for its stand-ins for GitHub and OpenRouter. They are below 32768, where no system
  * hands out ports by itself. One that was merely free a moment ago could be taken by then, because
  * the tests open thousands of servers for an instant.
  */
-const ownPort = inject('firstPort') + 2 * Number(process.env.VITEST_WORKER_ID);
+const ownPort = inject('firstPort') + 3 * Number(process.env.VITEST_WORKER_ID);
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -25,6 +25,8 @@ Object.assign(process.env, {
   // Nothing listens here until a test starts tests/helpers/github.ts, so none can reach GitHub.
   GITHUB_URL: `http://127.0.0.1:${ownPort}`,
   GITHUB_API_URL: `http://127.0.0.1:${ownPort + 1}`,
+  // The same for tests/helpers/fake-openrouter.ts. No test spends money.
+  OPENROUTER_URL: `http://127.0.0.1:${ownPort + 2}`,
 });
 
 const { connect, disconnect } = await import('../../src/db/client.js');

@@ -55,6 +55,8 @@ const schema = z
     /** Only for GitHub Enterprise Server. */
     GITHUB_URL: z.preprocess(blankIsMissing, address.default('https://github.com')),
     GITHUB_API_URL: z.preprocess(blankIsMissing, address.default('https://api.github.com')),
+    /** Only for tests. The key belongs to a workspace, so it is in the database, not here. */
+    OPENROUTER_URL: z.preprocess(blankIsMissing, address.default('https://openrouter.ai')),
   })
   .superRefine((env, ctx) => {
     const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -66,6 +68,9 @@ const schema = z
     if (env.NODE_ENV === 'production') {
       if (![env.GITHUB_URL, env.GITHUB_API_URL].every((url) => url.startsWith('https://'))) {
         refuse('GITHUB_URL and GITHUB_API_URL must use https in production');
+      }
+      if (!env.OPENROUTER_URL.startsWith('https://')) {
+        refuse('OPENROUTER_URL must use https in production');
       }
       if (!env.KAJ_URL.startsWith('https://')) refuse('KAJ_URL must use https in production');
       if (env.MAIL_OUTBOX_DIR) refuse('MAIL_OUTBOX_DIR cannot be used in production');

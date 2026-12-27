@@ -26,6 +26,7 @@
     "db:migrate": "tsx src/cli.ts migrate",
     "db:seed": "tsx scripts/seed.ts",
     "e2e:server": "tsx scripts/e2e-server.ts",
+    "ai:compare": "tsx --env-file=.env scripts/ai/compare.ts",
     "openapi": "tsx scripts/openapi.ts",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },

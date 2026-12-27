@@ -63,6 +63,12 @@ export const limits = {
     minute,
     'Kaj allows 30 changes a minute. Wait a minute, then go on. One call can create or update up to 50 issues.',
   ),
+  /** For each person, in all their workspaces. Answers that Kaj remembers don't count. */
+  aiRequests: new RateLimit(
+    30,
+    60 * minute,
+    'You have asked AI 30 times in an hour. Try again later. You can still write it yourself.',
+  ),
 };
 
 export const clearLimits = () => Object.values(limits).forEach((limit) => limit.clear());
