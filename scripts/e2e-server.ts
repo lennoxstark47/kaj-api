@@ -38,8 +38,8 @@ const { createWorkspace } = await import('../src/services/workspace-admin.js');
 connect(db.app);
 await seed(db.owner, 'sample password');
 // Empty customers: two for the test that both can create a project called MED, one to connect GitHub,
-// and one to turn AI on.
-for (const name of ['North', 'South', 'West', 'Lake']) {
+// one to turn AI on and off, and one to draft projects with AI.
+for (const name of ['North', 'South', 'West', 'Lake', 'Hill']) {
   const slug = name.toLowerCase();
   const admin = {
     email: `${slug}@example.com`,

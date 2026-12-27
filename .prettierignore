@@ -3,3 +3,4 @@ coverage
 src/db/migrations
 openapi.json
 package-lock.json
+tests/fixtures/documents

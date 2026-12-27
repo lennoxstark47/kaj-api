@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import cookieParser from 'cookie-parser';
-import express, { type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
+import express, {
+  type ErrorRequestHandler,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from 'express';
 import helmet from 'helmet';
 import type { z } from 'zod';
 import { config } from '../config.js';
@@ -40,6 +45,27 @@ function parse(schema: z.ZodType | undefined, value: unknown) {
   throw invalid(fields);
 }
 
+/**
+ * Reads a file into memory, and never onto a disk. It is only called for someone who is signed in. The
+ * name comes in a header, because addresses are logged by servers on the way.
+ */
+async function receiveFile(req: Request, res: Response, most: number) {
+  const read = express.raw({ type: () => true, limit: most, inflate: false });
+  await new Promise<void>((done, fail) => {
+    read(req, res, (error?: unknown) => {
+      if (error) fail(error instanceof Error ? error : new Error('The file was cut off'));
+      else done();
+    });
+  });
+  let name = '';
+  try {
+    name = decodeURIComponent(req.get('x-kaj-file-name') ?? '');
+  } catch {
+    // The contract says what is missing.
+  }
+  return { name, bytes: Buffer.isBuffer(req.body) ? new Uint8Array(req.body) : new Uint8Array() };
+}
+
 function handle(route: Route): RequestHandler {
   return async (req, res) => {
     const requestId = res.locals.requestId as string;
@@ -66,7 +92,10 @@ function handle(route: Route): RequestHandler {
       {
         params: parse(route.params, req.params),
         query: parse(route.query, req.query),
-        body: parse(route.body, req.body),
+        body: parse(
+          route.body,
+          route.upload === null ? req.body : await receiveFile(req, res, route.upload),
+        ),
         address: req.ip ?? 'unknown',
         requestId,
         cookie: {

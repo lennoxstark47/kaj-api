@@ -23,6 +23,8 @@ type Shape<P extends Schema, Q extends Schema, B extends Schema, R extends Schem
   status?: number;
   /** Answers with a CSV file to save, instead of JSON. */
   file?: true;
+  /** Takes a file as it is, of this many bytes at most, with its name in the header x-kaj-file-name. */
+  upload?: number;
 };
 /** What a route with "file" answers. */
 export type File = { name: string; text: string };
@@ -51,6 +53,7 @@ export type Route = {
   response: Schema;
   status: number;
   file: boolean;
+  upload: number | null;
   handler: (
     call: Call<z.ZodType, z.ZodType, z.ZodType>,
     who: { session: Session | null; ctx: Ctx | null },
@@ -75,6 +78,7 @@ function build(
     response: shape.response,
     status: shape.status ?? (shape.response || shape.file ? 200 : 204),
     file: shape.file ?? false,
+    upload: shape.upload ?? null,
     handler: handler as Route['handler'],
   };
 }

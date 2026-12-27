@@ -4,7 +4,7 @@ The server for Kaj, a small Jira-like project tracker. Node, Express, Drizzle an
 
 ## Start
 
-You need Node 22 or later. Keep `kaj-api` and `kaj-web` side by side in one folder.
+You need Node 22.18 or later. Keep `kaj-api` and `kaj-web` side by side in one folder.
 
 ```sh
 cd kaj-api && npm install

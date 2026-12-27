@@ -38,6 +38,17 @@ server {
         proxy_pass $api;
     }
 
+    # Documents that a project is drafted from. They go straight through, because nginx would write
+    # them to its disk first, and Kaj promises that they are never saved.
+    location ~ ^/api/v1/w/[^/]+/project-drafts/files$ {
+        if ($http_x_origin_secret != "${KAJ_PROD_ORIGIN_SECRET}") {
+            return 403;
+        }
+        client_max_body_size 11m;
+        proxy_request_buffering off;
+        proxy_pass $api;
+    }
+
     location / {
         # CloudFront sends this header. Anyone who calls the server directly doesn't have it.
         if ($http_x_origin_secret != "${KAJ_PROD_ORIGIN_SECRET}") {
@@ -54,6 +65,17 @@ server {
 
     # For monitoring. Says nothing about customers.
     location = /api/v1/health {
+        proxy_pass $api;
+    }
+
+    # Documents that a project is drafted from. They go straight through, because nginx would write
+    # them to its disk first, and Kaj promises that they are never saved.
+    location ~ ^/api/v1/w/[^/]+/project-drafts/files$ {
+        if ($http_x_origin_secret != "${KAJ_DEV_ORIGIN_SECRET}") {
+            return 403;
+        }
+        client_max_body_size 11m;
+        proxy_request_buffering off;
         proxy_pass $api;
     }
 

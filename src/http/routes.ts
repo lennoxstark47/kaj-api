@@ -14,6 +14,8 @@ import * as linking from '../services/github/linking.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
+import { mostBytes } from '../services/documents/reading.js';
+import * as drafts from '../services/project-drafts/drafts.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
 import * as reports from '../services/reports.js';
@@ -347,6 +349,84 @@ export const routes: Route[] = [
       status: 201,
     },
     ({ body }, ctx) => projects.createProject(ctx, body),
+  ),
+  // Projects from documents. Each draft is only for the person who made it.
+  workspaceRoute(
+    'post',
+    '/project-drafts/files',
+    'project.create',
+    {
+      summary: 'Read a document. Its text is kept in memory for an hour, and the file not at all',
+      upload: mostBytes,
+      body: c.documentUpload,
+      response: c.readFile,
+      status: 201,
+    },
+    ({ body }, ctx) => drafts.readUpload(ctx, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/project-drafts/files/:id',
+    'project.create',
+    { summary: 'Forget a document that was read', params: idParam },
+    ({ params }, ctx) => drafts.forgetUpload(ctx, params.id),
+  ),
+  workspaceRoute(
+    'get',
+    '/project-drafts',
+    'project.create',
+    { summary: 'List your drafts of projects', response: z.array(c.projectDraftSummary) },
+    (_call, ctx) => drafts.listDrafts(ctx),
+  ),
+  workspaceRoute(
+    'post',
+    '/project-drafts',
+    'project.create',
+    {
+      summary: 'Draft a project from documents that were read. Read it again until it is ready',
+      body: c.draftProjectBody,
+      response: c.projectDraft,
+      status: 201,
+    },
+    ({ body }, ctx) => drafts.startDraft(ctx, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/project-drafts/:id',
+    'project.create',
+    { summary: 'Read one of your drafts', params: idParam, response: c.projectDraft },
+    ({ params }, ctx) => drafts.getDraft(ctx, params.id),
+  ),
+  workspaceRoute(
+    'put',
+    '/project-drafts/:id/choices',
+    'project.create',
+    {
+      summary: 'Keep what you ticked, answered and dismissed',
+      params: idParam,
+      body: c.draftChoices,
+    },
+    ({ params, body }, ctx) => drafts.saveChoices(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/project-drafts/:id/create',
+    'project.create',
+    {
+      summary: 'Create the project with what is ticked, all of it or nothing',
+      params: idParam,
+      body: c.createDraftedBody,
+      response: c.createdProject,
+      status: 201,
+    },
+    ({ params, body }, ctx) => drafts.createFromDraft(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/project-drafts/:id',
+    'project.create',
+    { summary: 'Discard one of your drafts', params: idParam },
+    ({ params }, ctx) => drafts.discardDraft(ctx, params.id),
   ),
   workspaceRoute(
     'get',
