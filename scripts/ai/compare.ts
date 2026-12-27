@@ -7,7 +7,14 @@ import { checkTicket, type Finding } from '../../src/services/ticket-check/patte
 import { prepareTranslation, takeApart } from '../../src/services/ticket-check/translate.js';
 import { prepareEnd, preparePieces } from '../../src/services/ticket-check/write.js';
 import { prepareDiscussion } from '../../src/services/catch-up/discussion.js';
+import {
+  inParts,
+  prepareConflicts,
+  prepareEpics,
+  prepareTickets,
+} from '../../src/services/project-drafts/asking.js';
 import { discussions } from './discussions.js';
+import { readSets, says } from './documents.js';
 import { ends, others, paragraphs } from './examples.js';
 
 /*
@@ -67,7 +74,7 @@ async function ask<T, R>(
       shape: { name: job.name, schema },
       mostTokensOut: job.mostTokensOut,
       temperature: job.temperature,
-      seconds: 30,
+      seconds: job.seconds ?? 30,
     });
     let kept: R | null = null;
     try {
@@ -91,6 +98,17 @@ const judge = (text: string, must: RegExp[] = [], never: RegExp[] = []) => {
   const extra = never.find((words) => words.test(text));
   return missing ? `lacks ${missing}` : extra ? `made up ${extra}` : null;
 };
+
+const sets = jobs.some((job) => job.startsWith('draft-')) ? await readSets() : [];
+const epicNames = [
+  'Booking',
+  'Calendars',
+  'Messages',
+  'Front desk',
+  'Stock',
+  'Deliveries',
+  'Office',
+];
 
 const work: Record<JobName, ((model: string) => Promise<Outcome>)[]> = {
   write: ends.map((one) => async (model: string): Promise<Outcome> => {
@@ -169,6 +187,61 @@ const work: Record<JobName, ((model: string) => Promise<Outcome>)[]> = {
       ...base,
       wrong: wrong.join('; ') || null,
       answer: `Decided: ${say('decided')} Open: ${say('open')}`,
+    };
+  }),
+  'draft-epics': sets.map(({ name, asked }) => async (model: string): Promise<Outcome> => {
+    const { kept, raw, ...rest } = await ask(model, prepareEpics(asked, []));
+    const count = kept?.length ?? 0;
+    const wrong = !kept ? 'unusable' : count < 3 || count > 8 ? `${count} epics` : null;
+    const answer = kept?.join(', ') ?? `Unusable: ${raw}`;
+    return { job: 'draft-epics', example: name, wrong, answer, ...rest };
+  }),
+  // Right when 9 of 10 requirements in this part have a ticket that names them.
+  'draft-tickets': sets.flatMap(({ name, asked, key }) =>
+    inParts(asked).map((part, index) => async (model: string): Promise<Outcome> => {
+      const { kept, raw, ...rest } = await ask(model, prepareTickets(part, epicNames));
+      const mine = key.requirements.filter(({ text }) => part.some((one) => says(one.text, text)));
+      const missed = mine.filter(
+        ({ text }) => !kept?.some((one) => one.sources.some((from) => says(from.text, text))),
+      );
+      return {
+        job: 'draft-tickets',
+        example: `${name}, part ${index + 1}`,
+        wrong: !kept
+          ? 'unusable'
+          : missed.length > mine.length * 0.1
+            ? `no ticket: ${missed.map(({ summary }) => summary).join('; ')}`
+            : null,
+        answer: kept?.map(({ title }) => title).join('; ') ?? `Unusable: ${raw}`,
+        ...rest,
+      };
+    }),
+  ),
+  // Right when every planted contradiction is found, with at most 3 questions besides.
+  'draft-conflicts': sets.map(({ name, asked, key }) => async (model: string): Promise<Outcome> => {
+    const statements = asked
+      .filter((one) => key.requirements.some(({ text }) => says(one.text, text)))
+      .map(({ text }) => text);
+    const { kept, raw, ...rest } = await ask(model, prepareConflicts(statements));
+    const missed = key.contradictions.filter(
+      ({ between }) =>
+        !kept?.some(({ a, b }) =>
+          between.every((text) => says(statements[a]!, text) || says(statements[b]!, text)),
+        ),
+    );
+    const extra = (kept?.length ?? 0) - (key.contradictions.length - missed.length);
+    return {
+      job: 'draft-conflicts',
+      example: name,
+      wrong: !kept
+        ? 'unusable'
+        : missed.length > 0
+          ? `missed: ${missed.map(({ about }) => about).join('; ')}`
+          : extra > 3
+            ? `${extra} more`
+            : null,
+      answer: kept?.map(({ question }) => question).join(' ') ?? `Unusable: ${raw}`,
+      ...rest,
     };
   }),
 };

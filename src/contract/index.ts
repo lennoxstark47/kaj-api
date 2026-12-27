@@ -306,6 +306,42 @@ export const createProjectBody = z.object({
     .toUpperCase()
     .regex(/^[A-Z][A-Z0-9]{1,9}$/, 'Use 2 to 10 letters or numbers, starting with a letter'),
 });
+const partIds = z.array(z.string().max(40)).max(1000).default([]);
+/** What the person decided about a draft. Anything it doesn't name is as Kaj drafted it. */
+export const draftChoices = z.object({
+  /** Sprints, epics and parts of the workflow aren't made without what is in them, so only these are ticked. */
+  unticked: partIds,
+  /** What was left out, and is wanted after all. */
+  added: partIds,
+  /** Questions that need no answer. */
+  dismissed: partIds,
+  answers: z
+    .record(
+      z.string().max(40),
+      z.string().trim().min(1, 'Write an answer').max(1000).refine(storable),
+    )
+    .default({}),
+});
+const draftOptions = z.object({
+  sprintWeeks: z.int().min(1, 'Use 1 to 4 weeks').max(4, 'Use 1 to 4 weeks'),
+  startsOn: workDay,
+  /** The most that Kaj plans into one sprint. */
+  sprintPoints: z.int().min(8, 'Use 8 points or more').max(200, 'Use 200 points or fewer'),
+  /** Without it, everything is in the backlog. */
+  sprints: z.boolean().default(true),
+  workflow: z.boolean().default(true),
+});
+export const draftProjectBody = createProjectBody.extend(draftOptions.shape).extend({
+  /** Files that were read within the last hour, in the order that counts. */
+  files: z.array(id).min(1, 'Choose at least one file').max(10, 'Choose 10 files at most'),
+});
+/** With another name or key if the one of the draft is taken by now. */
+export const createDraftedBody = draftChoices.extend(createProjectBody.partial().shape);
+/** A file as it is, with its name in the header x-kaj-file-name. */
+export const documentUpload = z.object({
+  name: z.string().trim().min(1, 'The name of the file is missing').max(255).refine(storable),
+  bytes: z.instanceof(Uint8Array),
+});
 export const updateProjectBody = z
   .object({
     name: projectName,
@@ -1163,6 +1199,89 @@ export const writtenForMe = z.object({
   pieces: z.array(z.string()),
   question: z.string().nullable(),
 });
+// Projects drafted from documents
+export const readFile = z.object({
+  id,
+  name: z.string(),
+  pages: z.int(),
+  /** Pages without any text, such as scans. Kaj can't see what is on them. */
+  withoutText: z.array(z.int()),
+});
+const draftSource = z.object({
+  /** The place of the file in documents. */
+  document: z.int(),
+  /** Empty when the file doesn't say where its pages begin. */
+  page: z.int().nullable(),
+  /** The heading above it. */
+  under: z.string().nullable(),
+  text: z.string(),
+});
+const draftTicket = z.object({
+  id: z.string(),
+  type: z.enum(['story', 'task', 'bug']),
+  title: z.string(),
+  /** Lines that the document has below it. */
+  notes: z.string(),
+  doneWhen: z.string().nullable(),
+  points: z.int().nullable(),
+  epic: z.string().nullable(),
+  /** Empty for the backlog. */
+  sprint: z.string().nullable(),
+  /** At least one, so that everybody can check where it comes from. */
+  sources: z.array(draftSource).min(1),
+  byAi: z.boolean(),
+  /** What the ticket check says could be clearer. */
+  findings: z.array(z.string()),
+});
+export const draftedProject = z.object({
+  /** Whether a model wrote any of it. */
+  byAi: z.boolean(),
+  /** Whether a model could look for statements that can't both be true. */
+  compared: z.boolean(),
+  documents: z.array(z.object({ name: z.string(), pages: z.int(), withoutText: z.array(z.int()) })),
+  epics: z.array(z.object({ id: z.string(), name: z.string(), notes: z.string() })),
+  sprints: z.array(
+    z.object({ id: z.string(), name: z.string(), startsOn: z.string(), endsOn: z.string() }),
+  ),
+  tickets: z.array(draftTicket),
+  leftOut: z.array(draftTicket.extend({ why: z.enum(['later', 'done', 'no_work', 'too_many']) })),
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      kind: z.enum(['conflict', 'no_date', 'late']),
+      question: z.string(),
+      detail: z.string(),
+      sources: z.array(draftSource),
+      /** Those that the answer is about. Empty when it is about the project. */
+      tickets: z.array(z.string()),
+    }),
+  ),
+  workflow: z.array(
+    z.object({
+      id: z.enum(['managers_finish', 'review_first', 'subtasks_first']),
+      source: draftSource,
+    }),
+  ),
+});
+export const projectDraft = z.object({
+  id,
+  name: z.string(),
+  key: z.string(),
+  state: z.enum(['reading', 'ready', 'failed']),
+  /** Why it failed, and what to do. */
+  problem: z.string().nullable(),
+  /** Requests to a model that are answered, of all that are needed. Only while it reads. */
+  progress: z.object({ done: z.int(), of: z.int() }).nullable(),
+  createdAt: when,
+  expiresAt: when,
+  draft: draftedProject.nullable(),
+  choices: draftChoices,
+});
+export const projectDraftSummary = projectDraft
+  .pick({ id: true, name: true, key: true, state: true, createdAt: true, expiresAt: true })
+  .extend({ issues: z.int() });
+export const createdProject = z.object({ key: z.string(), name: z.string(), issues: z.int() });
+
 const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean(), rule: byRule });
 export const comment = entry.extend({
   kind: z.literal('comment'),

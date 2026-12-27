@@ -29,17 +29,29 @@ export const models: readonly Model[] = [
   },
 ];
 
-export type JobName = 'write' | 'split' | 'translate' | 'catch-up';
+export type JobName =
+  | 'write'
+  | 'split'
+  | 'translate'
+  | 'catch-up'
+  | 'draft-epics'
+  | 'draft-tickets'
+  | 'draft-conflicts';
 /** The first choice, and the one that is asked if it fails. By different makers, so both rarely fail together. */
 export type Pair = { first: string; second: string };
 
 const usual: Pair = { first: 'deepseek/deepseek-v4.1-flash-1214', second: 'qwen/qwen4-35b-a3b' };
+/** Found all four planted contradictions in 15 of 15 tries, and the usual first one in none. */
+const comparing: Pair = { first: usual.second, second: usual.first };
 /** Each job has its own, so that no feature depends on one company. */
 export const chosen: Record<JobName, Pair> = {
   write: usual,
   split: usual,
   translate: usual,
   'catch-up': usual,
+  'draft-epics': usual,
+  'draft-tickets': usual,
+  'draft-conflicts': comparing,
 };
 
 export const isModel = (id: string) => models.some((model) => model.id === id);

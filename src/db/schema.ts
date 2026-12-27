@@ -18,7 +18,14 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { RuleAction, RuleCondition, RuleTrigger } from '../contract/index.js';
+import type { z } from 'zod';
+import type {
+  draftChoices,
+  draftedProject,
+  RuleAction,
+  RuleCondition,
+  RuleTrigger,
+} from '../contract/index.js';
 import type { OwnChoice } from '../services/ai/models.js';
 import type { RunDetails } from '../services/automation/details.js';
 
@@ -1288,3 +1295,42 @@ export const githubNewInstallations = pgTable('github_new_installations', {
   installedBy: githubId('installed_by').notNull(),
   requestedBy: githubId('requested_by'),
 }).enableRLS();
+
+/**
+ * A project drafted from documents, for the person who made it, until it is created, discarded or 7
+ * days old. The files are never here, and neither is their text: only the sentences that the draft
+ * names as its sources.
+ */
+export const projectDrafts = pgTable(
+  'project_drafts',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    createdBy: uuid('created_by').notNull(),
+    name: text('name').notNull(),
+    key: text('key').notNull(),
+    state: text('state').$type<'reading' | 'ready' | 'failed'>().notNull().default('reading'),
+    /** Kaj's own words for people. */
+    problem: text('problem'),
+    draft: jsonb('draft').$type<z.infer<typeof draftedProject>>(),
+    choices: jsonb('choices')
+      .$type<z.infer<typeof draftChoices>>()
+      .notNull()
+      .default({ unticked: [], added: [], dismissed: [], answers: {} }),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'project_drafts_person',
+      columns: [t.workspaceId, t.createdBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    index('project_drafts_expires').on(t.expiresAt),
+    index('project_drafts_mine').on(t.workspaceId, t.createdBy),
+    inWorkspace(),
+    check('project_drafts_state', sql`state in ('reading', 'ready', 'failed')`),
+    check('project_drafts_draft', sql`(state = 'ready') = (draft is not null)`),
+    check('project_drafts_problem', sql`(state = 'failed') = (problem is not null)`),
+  ],
+);

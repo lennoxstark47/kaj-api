@@ -15,13 +15,14 @@ save_database() {
     BACKUP_DIR="$backups" ./backup.sh
     return
   fi
-  # Development uses a container that other tools made, so backup.sh doesn't fit it.
+  # Development uses a container that other tools made, so backup.sh doesn't fit it. Like there, drafts
+  # of projects are left out.
   (
     umask 077
     mkdir -p "$backups"
     file="$backups/kaj-$(date -u +%Y%m%d-%H%M%S).dump"
     trap 'rm -f "$file.part"' EXIT
-    docker exec kaj-db-server sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -w -U "${POSTGRES_USER:-postgres}" -Fc dev' > "$file.part"
+    docker exec kaj-db-server sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -w -U "${POSTGRES_USER:-postgres}" -Fc --exclude-table-data=project_drafts dev' > "$file.part"
     docker exec -i kaj-db-server pg_restore --list < "$file.part" > /dev/null
     mv "$file.part" "$file"
     find "$backups" -name 'kaj-*.dump' -type f -mtime +14 -delete

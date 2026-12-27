@@ -29,6 +29,10 @@ export type Job<T> = {
   remember: boolean;
   /** What the person can do when no model could answer. */
   instead: string;
+  /** How long to wait, when 30 seconds are too short for the answer. */
+  seconds?: number;
+  /** One press that asks several questions counts by itself, not each of them. */
+  counted?: false;
   /** An answer that could be right, but that the second model is asked about too. */
   doubt?(answer: T): boolean;
 };
@@ -90,7 +94,7 @@ async function once(
       shape: { name: job.name, schema },
       mostTokensOut: job.mostTokensOut,
       temperature: job.temperature,
-      seconds: 30,
+      seconds: job.seconds ?? 30,
     });
     const good = check(said);
     await settle(ctx, id, {
@@ -153,7 +157,7 @@ export async function askWithDate<T, R>(
   if (running) return running;
 
   const work = async (): Promise<Dated<R>> => {
-    limits.aiRequests.take(ctx.userId);
+    if (job.counted !== false) limits.aiRequests.take(ctx.userId);
     type Found = { answer: unknown; kept: R; doubtful: boolean };
     let found: Found | null = null;
     const check = (said: Said) => {

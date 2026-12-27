@@ -222,72 +222,83 @@ export async function getProject(ctx: Ctx, key: string) {
   return withWorkspace(ctx, async (tx) => describe(tx, ctx, await findProject(tx, ctx, key)));
 }
 
+export const keyTaken = (key: string) =>
+  conflict('key_taken', `The key ${key} is already used in this workspace. Choose another.`, {
+    fields: { key: `${key} is already used in this workspace` },
+  });
+
+/** Says that a key is taken, when that is why a project couldn't be saved. */
+export function sayKeyTaken(error: unknown, key: string): never {
+  if (brokenUniqueRule(error) === 'projects_workspace_key') throw keyTaken(key);
+  throw error;
+}
+
 /** You become a manager of it, and so does the lead if that is someone else. */
-export async function createProject(
+export const createProject = (
   ctx: Ctx,
   input: z.infer<typeof createProjectBody>,
   leadName?: string,
-) {
+) =>
+  withWorkspace(ctx, async (tx) =>
+    describe(tx, ctx, await createProjectIn(tx, ctx, input, leadName)),
+  ).catch((error: unknown) => sayKeyTaken(error, input.key));
+
+/** The same as part of something larger. Nobody else can see it before the transaction ends. */
+export async function createProjectIn(
+  tx: Tx,
+  ctx: Ctx,
+  input: z.infer<typeof createProjectBody>,
+  leadName?: string,
+): Promise<FoundProject> {
   requirePermission(ctx, 'project.create');
   const { workspaceId, userId } = ctx;
-  try {
-    return await withWorkspace(ctx, async (tx) => {
-      const leadId = leadName ? (await findPerson(tx, ctx, 'lead', leadName)).id : userId;
-      const [project] = await tx
-        .insert(projects)
-        .values({ workspaceId, leadId, ...input })
-        .returning();
-      const projectId = project!.id;
-      const managers = [...new Set([userId, leadId])];
-      await tx
-        .insert(projectMembers)
-        .values(
-          managers.map((id) => ({ workspaceId, projectId, userId: id, role: 'manager' as const })),
-        );
-      // One column for each status to begin with, so the board looks like Kaj always has.
-      const columns = await tx
-        .insert(boardColumns)
-        .values(
-          defaultStatuses.map((status, position) => ({
-            workspaceId,
-            projectId,
-            name: status.name,
-            position,
-          })),
-        )
-        .returning({ id: boardColumns.id, position: boardColumns.position });
-      const columnAt = new Map(columns.map((column) => [column.position, column.id]));
-      await tx.insert(statuses).values(
-        defaultStatuses.map((status, position) => ({
-          workspaceId,
-          projectId,
-          position,
-          columnId: columnAt.get(position)!,
-          ...status,
-        })),
-      );
-      await record(tx, ctx, { projectId, action: 'project.created', newValue: input });
-      if (leadId !== userId) {
-        await record(tx, ctx, {
-          projectId,
-          action: 'member.added',
-          newValue: { userId: leadId, role: 'manager' },
-        });
-      }
-      return describe(tx, ctx, { ...project!, role: 'manager' });
+  const leadId = leadName ? (await findPerson(tx, ctx, 'lead', leadName)).id : userId;
+  const [project] = await tx
+    .insert(projects)
+    .values({ workspaceId, leadId, name: input.name, key: input.key })
+    .returning();
+  const projectId = project!.id;
+  const managers = [...new Set([userId, leadId])];
+  await tx
+    .insert(projectMembers)
+    .values(
+      managers.map((id) => ({ workspaceId, projectId, userId: id, role: 'manager' as const })),
+    );
+  // One column for each status to begin with, so the board looks like Kaj always has.
+  const columns = await tx
+    .insert(boardColumns)
+    .values(
+      defaultStatuses.map((status, position) => ({
+        workspaceId,
+        projectId,
+        name: status.name,
+        position,
+      })),
+    )
+    .returning({ id: boardColumns.id, position: boardColumns.position });
+  const columnAt = new Map(columns.map((column) => [column.position, column.id]));
+  await tx.insert(statuses).values(
+    defaultStatuses.map((status, position) => ({
+      workspaceId,
+      projectId,
+      position,
+      columnId: columnAt.get(position)!,
+      ...status,
+    })),
+  );
+  await record(tx, ctx, {
+    projectId,
+    action: 'project.created',
+    newValue: { name: input.name, key: input.key },
+  });
+  if (leadId !== userId) {
+    await record(tx, ctx, {
+      projectId,
+      action: 'member.added',
+      newValue: { userId: leadId, role: 'manager' },
     });
-  } catch (error) {
-    if (brokenUniqueRule(error) === 'projects_workspace_key') {
-      throw conflict(
-        'key_taken',
-        `The key ${input.key} is already used in this workspace. Choose another.`,
-        {
-          fields: { key: `${input.key} is already used in this workspace` },
-        },
-      );
-    }
-    throw error;
   }
+  return { ...project!, role: 'manager' };
 }
 
 export async function updateProject(

@@ -1,0 +1,93 @@
+import type { Placed } from '../documents/sections.js';
+import type { Source } from '../documents/sentences.js';
+import type { Drafted } from './tickets.js';
+
+/* What code reads in the documents besides the work itself: how work is finished, and until when. */
+
+const w = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, 'iu');
+
+const work = w('tickets?|tasks?|issues?|cards?|work|user stor(?:y|ies)');
+const finish = w('done|finish(?:es|ed)?|clos(?:e|es|ed|ing)|complet(?:e|es|ed)|sign(?:s|ed)? off');
+const only = w("only|never|nobody (?:else|but)|may not|must not|not allowed|can(?:not|[’']t)");
+const manager = w('(?:project |product |clinic |team )?(?:managers?|leads?|owners?)|pm');
+const developers = w('developers?|engineers?|programmers?|the team');
+const subtasks = w('sub-?tasks?|child(?:ren)? (?:tasks?|issues?)');
+const review = w('review(?:s|ed)?|tested|approved');
+
+export type Workflow = Drafted['workflow'][number]['id'];
+
+/**
+ * What a sentence says about finishing work. Kaj offers three such rules, and each is only an offer
+ * until the person creates the project.
+ */
+export function workflowIn(text: string): Workflow[] {
+  if (!work.test(text) || !finish.test(text)) return [];
+  const found: Workflow[] = [];
+  const managersOnly = w('only').test(text) && manager.test(text);
+  const notDevelopers = developers.test(text) && only.test(text);
+  if (managersOnly || notDevelopers) found.push('managers_finish');
+  if (subtasks.test(text)) found.push('subtasks_first');
+  if (
+    review.test(text) &&
+    /(?<!\p{L})(?:before|after|until|only when|once|unless)(?!\p{L})/iu.test(text)
+  ) {
+    found.push('review_first');
+  }
+  return found;
+}
+
+const months =
+  'january|february|march|april|may|june|july|august|september|october|november|december';
+const short = 'jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec';
+const date = new RegExp(
+  `(\\d{4})-(\\d{2})-(\\d{2})|(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${months}|${short})\\.?,? (\\d{4})|(${months}|${short})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})`,
+  'iu',
+);
+const due = w(
+  'deadline|due|go(?:es)?[- ]live|live|launch(?:es|ed)?|ready|deliver(?:y|ed)?|target date|no later than|in (?:daily )?use|finished|released?|up and running|opens?|start(?:s|ed)? using',
+);
+
+/** The date a sentence gives for the project to be ready, such as 2027-03-01. */
+export function deadlineIn(text: string): string | null {
+  const found = date.exec(text);
+  if (!found || !due.test(text)) return null;
+  const [, y, m, d, day1, month1, year1, month2, day2, year2] = found;
+  const number = (name: string) =>
+    months.split('|').findIndex((month) => month.startsWith(name.slice(0, 3).toLowerCase())) + 1;
+  const [year, month, day] = y
+    ? [Number(y), Number(m), Number(d)]
+    : month1
+      ? [Number(year1), number(month1), Number(day1)]
+      : [Number(year2), number(month2!), Number(day2)];
+  const made = new Date(Date.UTC(year, month - 1, day));
+  return made.getUTCMonth() === month - 1 && made.getUTCDate() === day
+    ? made.toISOString().slice(0, 10)
+    : null;
+}
+
+export type Told = {
+  workflow: Drafted['workflow'];
+  deadline: { day: string; source: Source } | null;
+};
+
+/** Looks at every sentence, also those that ask for nothing. The first one that says it counts. */
+export function readWords(
+  documents: { placed: Placed[]; index: number }[],
+  split: (text: string) => string[],
+): Told {
+  const told: Told = { workflow: [], deadline: null };
+  for (const { placed, index } of documents) {
+    for (const { block, under, section } of placed) {
+      const texts = block.kind === 'row' ? [block.cells.join(' ')] : split(block.text);
+      for (const text of texts) {
+        const source = { document: index, page: block.page, under, text };
+        for (const id of workflowIn(text)) {
+          if (!told.workflow.some((one) => one.id === id)) told.workflow.push({ id, source });
+        }
+        const day = section === 'about' ? null : deadlineIn(text);
+        if (day && !told.deadline) told.deadline = { day, source };
+      }
+    }
+  }
+  return told;
+}

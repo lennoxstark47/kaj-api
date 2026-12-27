@@ -69,6 +69,17 @@ export const limits = {
     60 * minute,
     'You have asked AI 30 times in an hour. Try again later.',
   ),
+  /** Files that are read, for each person. */
+  documents: new RateLimit(
+    100,
+    60 * minute,
+    'You have chosen 100 files in an hour. Try again later.',
+  ),
+  projectDrafts: new RateLimit(
+    10,
+    60 * minute,
+    'You have drafted 10 projects in an hour. Try again later.',
+  ),
 };
 
 export const clearLimits = () => Object.values(limits).forEach((limit) => limit.clear());

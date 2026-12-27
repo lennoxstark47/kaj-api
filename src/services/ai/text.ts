@@ -64,13 +64,36 @@ const plainDigits = (text: string) =>
     return String(code - zero);
   });
 
+const inWords: Record<string, string> = {
+  ...Object.fromEntries(
+    'one two three four five six seven eight nine ten eleven twelve'
+      .split(' ')
+      .map((word, index) => [word, String(index + 1)]),
+  ),
+  fifteen: '15',
+  twenty: '20',
+  thirty: '30',
+  forty: '40',
+  fifty: '50',
+  sixty: '60',
+};
+/** The numbers in a text. "two hours" and "2 hours" say the same. */
+export const numbersIn = (text: string) =>
+  new Set(
+    (
+      plainDigits(text)
+        .toLowerCase()
+        .match(/\d+(?:[.,:]\d+)*|\p{L}+/gu) ?? []
+    ).flatMap((word) => (/^\d/.test(word) ? [word] : (inWords[word] ?? []))),
+  );
+
 /** Numbers and quoted names in a draft that the text it is about doesn't have. */
 export function madeUp(draft: string, about: string) {
   const [said, known] = [draft, about].map((text) => plainDigits(text).toLowerCase()) as [
     string,
     string,
   ];
-  const numbers = new Set(known.match(/\d+(?:[.,:]\d+)*/g));
+  const numbers = numbersIn(known);
   const quoted = [...said.matchAll(/[“"«]([^”"»]+)[”"»]/g)].map((match) => match[1]!.trim());
   return [
     ...(said.match(/\d+(?:[.,:]\d+)*/g) ?? []).filter((number) => !numbers.has(number)),

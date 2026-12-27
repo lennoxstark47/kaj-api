@@ -23,7 +23,37 @@ function readDiscussion({ comments }: Discussion) {
   return JSON.stringify({ decided: said('Agreed: '), open: said('Open: ') });
 }
 
+type Groups = { sentences: { sentences: { n: number; text: string }[] }[] };
+type Statements = { statements: { n: number; text: string }[]; pairs: { a: number; b: number }[] };
+
+/** Makes an issue of each sentence, and finds that two that can cancel something contradict each other. */
+function draft(job: string, content: string) {
+  if (job === 'draft-epics') return JSON.stringify({ epics: ['Booking', 'Calendar'] });
+  if (job === 'draft-tickets') {
+    const all = (JSON.parse(content) as Groups).sentences.flatMap((group) => group.sentences);
+    if (all.some(({ text }) => text.includes('Nobody can draft this'))) return 'no answer';
+    return JSON.stringify({
+      tickets: all.map(({ n, text }) => ({
+        from: [n],
+        title: text.split(' ').slice(0, 8).join(' '),
+        type: 'story',
+        epic: /doctor/i.test(text) ? 2 : 1,
+        done: text.replace(/\.$/, ''),
+        points: 3,
+      })),
+    });
+  }
+  const { statements, pairs } = JSON.parse(content) as Statements;
+  const cancels = (n: number) => /cancel/i.test(statements.find((one) => one.n === n)!.text);
+  const found = pairs.find(({ a, b }) => cancels(a) && cancels(b));
+  const question = 'How late can a patient cancel?';
+  return JSON.stringify({ conflicts: found ? [{ ...found, question }] : [] });
+}
+
 function reply({ messages, response_format: format }: Body) {
+  if (format.json_schema.name.startsWith('draft-')) {
+    return draft(format.json_schema.name, messages[1]!.content);
+  }
   if (format.json_schema.name === 'catch-up') {
     return readDiscussion(JSON.parse(messages[1]!.content) as Discussion);
   }

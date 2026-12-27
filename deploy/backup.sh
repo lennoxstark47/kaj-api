@@ -10,7 +10,8 @@ mkdir -p "$dir"
 file="$dir/kaj-$(date -u +%Y%m%d-%H%M%S).dump"
 trap 'rm -f "$file.part"' EXIT
 
-docker compose exec -T db pg_dump -U postgres -d kaj -Fc > "$file.part"
+# Drafts of projects hold sentences from people's documents, which Kaj promises to delete after 7 days.
+docker compose exec -T db pg_dump -U postgres -d kaj -Fc --exclude-table-data=project_drafts > "$file.part"
 docker compose exec -T db pg_restore --list < "$file.part" > /dev/null
 mv "$file.part" "$file"
 # Only after a good backup, so a run of failures never removes the last good one.

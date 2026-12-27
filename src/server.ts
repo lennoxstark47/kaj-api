@@ -16,6 +16,7 @@ import { githubSettings } from './services/github/settings.js';
 import { jobKinds } from './services/job-kinds.js';
 import { removeFinishedJobs, startWorker } from './services/jobs.js';
 import { canSendMail } from './services/mail.js';
+import { forgetOldDrafts, onDraftProblem } from './services/project-drafts/drafts.js';
 import { fillAllDays } from './services/sprint-days.js';
 
 export async function startServer() {
@@ -30,6 +31,7 @@ export async function startServer() {
     everyHour(fillAllDays, failed('could not save the daily sprint figures')),
     everyHour(forgetOldRuns, failed('could not forget what rules did 90 days ago')),
     everyHour(forgetOldAnswers, failed('could not forget what AI answered 30 days ago')),
+    everyHour(forgetOldDrafts, failed('could not forget drafts of projects after 7 days')),
     everyHour(readCatalogue, failed('could not read the list of AI models')),
     everyHour(removeFinishedJobs, failed('could not remove finished jobs')),
   ];
@@ -41,6 +43,7 @@ export async function startServer() {
       everyHour(planPastTries, failed('could not plan to read earlier results on GitHub')),
     );
   }
+  onDraftProblem(failed('could not draft a project'));
   const stopWorker = startWorker(jobKinds, (error, job) =>
     log.error({ ...safeError(error), job }, 'a job went wrong'),
   );

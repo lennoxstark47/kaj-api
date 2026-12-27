@@ -144,7 +144,51 @@ docker compose build --pull
 docker compose up -d
 ```
 
-`setup` runs any new migrations before the new API starts. Kaj is away for some seconds. Repeat the checks. If `deploy/nginx` changed, also run `docker compose up -d --force-recreate` in that folder. If the web app changed too, the user uploads it after this.
+`setup` runs any new migrations before the new API starts. Kaj is away for some seconds. Repeat the checks. If `deploy/nginx` changed, also run `docker compose up -d --force-recreate` in that folder, after `rm -f compose.override.yml`. If the web app changed too, the user uploads it after this.
+
+### When development needs a change of nginx first
+
+nginx runs from this folder, for both environments. Never copy a newer file over the one here: `update.sh` stops when a tracked file was changed by hand, and production couldn't be updated any more. Give nginx a copy beside it instead. Both APIs are away for a few seconds, production too.
+
+First wait until the pipeline has updated development. Then:
+
+```sh
+mkdir -p /opt/kaj/nginx-templates
+cp /root/kaj-api/deploy/nginx/templates/kaj.conf.template /opt/kaj/nginx-templates/
+cd /opt/kaj/prod/deploy/nginx
+cat > compose.override.yml <<'END'
+# Until production has the same file. See "When development needs a change of nginx first".
+services:
+  nginx:
+    volumes: ['/opt/kaj/nginx-templates:/etc/nginx/templates:ro']
+END
+docker compose run --rm --no-deps nginx nginx -t
+```
+
+**Check:** the last line says `test is successful`. Nothing has changed yet. If it fails, run `rm compose.override.yml` and stop. Otherwise:
+
+```sh
+docker compose up -d --force-recreate
+```
+
+**Check:** both `https://api.kaaj.space/api/v1/health` and `https://dev-api.kaaj.space/api/v1/health` give `{"ok":true}`, and without the secret header an API still answers `403`:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: api.kaaj.space' http://127.0.0.1:4100/
+```
+
+**To go back:** `rm compose.override.yml && docker compose up -d --force-recreate`.
+
+**After the next release to production,** do the same. Its own file is the new one by then, and the copy would only get old.
+
+**For phase 15** there is one more check. It sends 6 MB as a document, without signing in. `401` is right: the request reached Kaj. `413` means that nginx still refuses it.
+
+```sh
+head -c 6000000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' --data-binary @- \
+  -H 'Host: dev-api.kaaj.space' -H 'x-kaj-request: 1' -H 'Content-Type: application/octet-stream' \
+  -H "X-Origin-Secret: $(sed -n 's/^KAJ_DEV_ORIGIN_SECRET=//p' .env)" \
+  http://127.0.0.1:4100/api/v1/w/kaaj/project-drafts/files
+```
 
 **To go back:** `git checkout THE_NOTED_COMMIT`, then build and start again. If the update had migrations, the older code may not fit the new database. Then restore the backup as well. Before the next update, run `git checkout prod`.
 

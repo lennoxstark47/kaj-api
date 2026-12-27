@@ -3,7 +3,12 @@ import { workspaceRoutes } from '../route-cases.js';
 import { asOwner, createWorld, nobody, type Person, type World } from './world.js';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
-export const call = (person: Person, name: string, request: { path: string; body?: object }) => {
+export const call = (
+  person: Person,
+  name: string,
+  request: { path: string; body?: object; file?: { name: string; text: string } },
+) => {
+  if (request.file) return person.upload(request.path, request.file.name, request.file.text);
   const method = name.split(' ')[0]!.toLowerCase() as Method;
   return person[method](request.path, request.body);
 };
@@ -42,6 +47,7 @@ export const contents = (world: World) =>
      union all select 'as', md5(string_agg(g::text, '|' order by id)) from ai_settings g where workspace_id = $1
      union all select 'aq', md5(string_agg(g::text, '|' order by id)) from ai_requests g where workspace_id = $1
      union all select 'aa', md5(string_agg(g::text, '|' order by id)) from ai_answers g where workspace_id = $1
+     union all select 'pd', md5(string_agg(g::text, '|' order by id)) from project_drafts g where workspace_id = $1
      union all select 'w', md5(w::text) from workspaces w where id = $1
      union all select 'a', md5(string_agg(a::text, '|' order by id)) from activity a where workspace_id = $1`,
     [world.workspaceId],

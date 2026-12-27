@@ -509,114 +509,117 @@ function sameMoves(a: SaveBody['moves'], b: SaveBody['moves']) {
  * statuses and keeps where each is drawn, all in one transaction, so a refused save changes nothing.
  * Issues move only when their status is removed.
  */
-export async function saveWorkflow(ctx: Ctx, key: string, body: SaveBody) {
-  return withWorkspace(ctx, async (tx) => {
-    const project = await findProject(tx, ctx, key, { lock: true });
-    requirePermission(ctx, 'project.settings', project);
-    if (project.archivedAt !== null) {
-      throw conflict('project_archived', 'Restore the project before changing its workflow.');
-    }
-    if (body.settingsVersion !== project.settingsVersion) {
-      throw conflict(
-        'settings_changed',
-        'Someone else changed this workflow while you were working. Open it again, then save.',
-        { settingsVersion: project.settingsVersion },
-      );
-    }
-    const before = await describeWorkflow(tx, project);
-    if (body.statuses) checkStatuses(before, body.statuses);
-    const here = new Set((body.statuses ?? before.statuses).map((status) => status.id));
-    for (const move of body.moves) {
-      const ends = [move.fromStatusId, move.toStatusId].filter((end) => end !== null);
-      const lost = ends.find((end) => !here.has(end));
-      if (lost === undefined) continue;
-      const gone = before.statuses.find((status) => status.id === lost);
-      throw invalid({
-        moves: gone
-          ? `A move still uses ${gone.name}, which isn't kept.`
-          : `Choose statuses in ${project.name}`,
+export const saveWorkflow = (ctx: Ctx, key: string, body: SaveBody) =>
+  withWorkspace(ctx, async (tx) =>
+    saveIn(tx, ctx, await findProject(tx, ctx, key, { lock: true }), body),
+  ).catch(sayNameTaken);
+
+/** The project must be locked, or made in this transaction. */
+export async function saveIn(tx: Tx, ctx: Ctx, project: FoundProject, body: SaveBody) {
+  requirePermission(ctx, 'project.settings', project);
+  if (project.archivedAt !== null) {
+    throw conflict('project_archived', 'Restore the project before changing its workflow.');
+  }
+  if (body.settingsVersion !== project.settingsVersion) {
+    throw conflict(
+      'settings_changed',
+      'Someone else changed this workflow while you were working. Open it again, then save.',
+      { settingsVersion: project.settingsVersion },
+    );
+  }
+  const before = await describeWorkflow(tx, project);
+  if (body.statuses) checkStatuses(before, body.statuses);
+  const here = new Set((body.statuses ?? before.statuses).map((status) => status.id));
+  for (const move of body.moves) {
+    const ends = [move.fromStatusId, move.toStatusId].filter((end) => end !== null);
+    const lost = ends.find((end) => !here.has(end));
+    if (lost === undefined) continue;
+    const gone = before.statuses.find((status) => status.id === lost);
+    throw invalid({
+      moves: gone
+        ? `A move still uses ${gone.name}, which isn't kept.`
+        : `Choose statuses in ${project.name}`,
+    });
+  }
+
+  // Moves first, because they point at statuses that may go.
+  await tx.delete(workflowTransitions).where(eq(workflowTransitions.projectId, project.id));
+
+  /** The real id of each new status, by the id its sender made up. That one is never stored. */
+  const madeIds = new Map<string, string>();
+  const realId = (id: string) => madeIds.get(id) ?? id;
+  let boardChanged = false;
+  let placesChanged = false;
+  if (body.statuses) {
+    boardChanged = statusesChange(before, body.statuses, body.removed);
+    if (boardChanged) {
+      const { order, change } = await boardWith(tx, project, body.statuses, body.removed);
+      const ids = await applyBoard(tx, ctx, project, change);
+      order.forEach((status, place) => {
+        if (status.isNew) madeIds.set(status.id, ids[place]!);
       });
     }
-
-    // Moves first, because they point at statuses that may go.
-    await tx.delete(workflowTransitions).where(eq(workflowTransitions.projectId, project.id));
-
-    /** The real id of each new status, by the id its sender made up. That one is never stored. */
-    const madeIds = new Map<string, string>();
-    const realId = (id: string) => madeIds.get(id) ?? id;
-    let boardChanged = false;
-    let placesChanged = false;
-    if (body.statuses) {
-      boardChanged = statusesChange(before, body.statuses, body.removed);
-      if (boardChanged) {
-        const { order, change } = await boardWith(tx, project, body.statuses, body.removed);
-        const ids = await applyBoard(tx, ctx, project, change);
-        order.forEach((status, place) => {
-          if (status.isNew) madeIds.set(status.id, ids[place]!);
-        });
-      }
-      for (const status of body.statuses) {
-        const old = before.statuses.find((row) => row.id === status.id);
-        if ((old?.x ?? null) === status.x && (old?.y ?? null) === status.y) continue;
-        placesChanged = true;
-        await tx
-          .update(statuses)
-          .set({ canvasX: status.x, canvasY: status.y })
-          .where(eq(statuses.id, realId(status.id)));
-      }
+    for (const status of body.statuses) {
+      const old = before.statuses.find((row) => row.id === status.id);
+      if ((old?.x ?? null) === status.x && (old?.y ?? null) === status.y) continue;
+      placesChanged = true;
+      await tx
+        .update(statuses)
+        .set({ canvasX: status.x, canvasY: status.y })
+        .where(eq(statuses.id, realId(status.id)));
     }
+  }
 
-    if (body.moves.length > 0) {
-      await tx.insert(workflowTransitions).values(
-        body.moves.map((move) => ({
-          workspaceId: ctx.workspaceId,
-          projectId: project.id,
-          name: move.name,
-          fromStatusId: move.fromStatusId === null ? null : realId(move.fromStatusId),
-          toStatusId: realId(move.toStatusId),
-          who: move.who,
-          requiredFields: move.requiredFields,
-          subtasksDone: move.subtasksDone,
-        })),
-      );
-    }
-    const [saved] = await tx
-      .update(projects)
-      .set({ workflow: body.workflow, settingsVersion: project.settingsVersion + 1 })
-      .where(eq(projects.id, project.id))
-      .returning();
-
-    const shown = (moves: SaveBody['moves'], all: { id: string; name: string }[]) => {
-      const name = (id: string | null) =>
-        id === null ? 'Any status' : (all.find((status) => status.id === id)?.name ?? '');
-      return moves.map((move) => ({
+  if (body.moves.length > 0) {
+    await tx.insert(workflowTransitions).values(
+      body.moves.map((move) => ({
+        workspaceId: ctx.workspaceId,
+        projectId: project.id,
         name: move.name,
-        from: name(move.fromStatusId),
-        to: name(move.toStatusId),
+        fromStatusId: move.fromStatusId === null ? null : realId(move.fromStatusId),
+        toStatusId: realId(move.toStatusId),
         who: move.who,
         requiredFields: move.requiredFields,
         subtasksDone: move.subtasksDone,
-      }));
-    };
-    // Where things are drawn is no news in itself, so history says only that the drawing changed.
-    const arranged =
-      placesChanged &&
-      !boardChanged &&
-      before.workflow === body.workflow &&
-      sameMoves(before.moves, body.moves);
-    await record(tx, ctx, {
-      projectId: project.id,
-      action: 'workflow.changed',
-      field: 'workflow',
-      oldValue: { workflow: before.workflow, moves: shown(before.moves, before.statuses) },
-      newValue: {
-        workflow: body.workflow,
-        moves: shown(body.moves, body.statuses ?? before.statuses),
-        ...(arranged && { arranged: true }),
-      },
-    });
-    return describeWorkflow(tx, { ...project, ...saved! });
-  }).catch(sayNameTaken);
+      })),
+    );
+  }
+  const [saved] = await tx
+    .update(projects)
+    .set({ workflow: body.workflow, settingsVersion: project.settingsVersion + 1 })
+    .where(eq(projects.id, project.id))
+    .returning();
+
+  const shown = (moves: SaveBody['moves'], all: { id: string; name: string }[]) => {
+    const name = (id: string | null) =>
+      id === null ? 'Any status' : (all.find((status) => status.id === id)?.name ?? '');
+    return moves.map((move) => ({
+      name: move.name,
+      from: name(move.fromStatusId),
+      to: name(move.toStatusId),
+      who: move.who,
+      requiredFields: move.requiredFields,
+      subtasksDone: move.subtasksDone,
+    }));
+  };
+  // Where things are drawn is no news in itself, so history says only that the drawing changed.
+  const arranged =
+    placesChanged &&
+    !boardChanged &&
+    before.workflow === body.workflow &&
+    sameMoves(before.moves, body.moves);
+  await record(tx, ctx, {
+    projectId: project.id,
+    action: 'workflow.changed',
+    field: 'workflow',
+    oldValue: { workflow: before.workflow, moves: shown(before.moves, before.statuses) },
+    newValue: {
+      workflow: body.workflow,
+      moves: shown(body.moves, body.statuses ?? before.statuses),
+      ...(arranged && { arranged: true }),
+    },
+  });
+  return describeWorkflow(tx, { ...project, ...saved! });
 }
 
 /**

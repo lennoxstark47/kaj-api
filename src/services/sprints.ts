@@ -138,7 +138,8 @@ async function nameTaken<T>(name: string | undefined, work: () => Promise<T>) {
 
 type NewSprint = z.infer<typeof createSprintBody>;
 
-async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: NewSprint) {
+/** The project must be locked, or made in this transaction. Returns the new sprint's id. */
+export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: NewSprint) {
   requirePermission(ctx, 'sprint.manage', project);
   requireOpen(project);
   const { name, goal = null, startsOn = null, endsOn = null } = input;

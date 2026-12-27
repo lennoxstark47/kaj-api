@@ -39,6 +39,15 @@ export class Person {
   patch = (path: string, body: object = {}) =>
     this.send(request(app).patch(`/api/v1${path}`), body);
   delete = (path: string) => this.send(request(app).delete(`/api/v1${path}`));
+  /** Sends a file as the web app does: the bytes as they are, and the name in a header. */
+  upload = (path: string, name: string, file: string | Uint8Array) =>
+    request(app)
+      .post(`/api/v1${path}`)
+      .set('x-kaj-request', '1')
+      .set('cookie', this.cookie)
+      .set('content-type', 'application/octet-stream')
+      .set('x-kaj-file-name', encodeURIComponent(name))
+      .send(Buffer.from(file as string));
 }
 
 /** Someone not signed in. */

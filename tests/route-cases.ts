@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { invite } from '../src/services/people.js';
 import {
   beginConnecting,
@@ -17,7 +17,7 @@ import {
   type World,
 } from './helpers/world.js';
 
-type Request = { path: string; body?: object };
+type Request = { path: string; body?: object; file?: { name: string; text: string } };
 
 /**
  * One case for every route in a workspace. The expected answers come from "People and roles" in the
@@ -126,6 +126,40 @@ export async function newSprint(world: World, start = false) {
   return path;
 }
 
+const tasks = {
+  name: 'Tasks.md',
+  text: '# Booking\n- Add a visit\n- Move a visit\n- Cancel a visit',
+};
+/** A document that the developer chose. */
+export async function newFile(world: World, file = tasks) {
+  const path = `${world.base}/project-drafts/files`;
+  const { body } = await world.developer.upload(path, file.name, file.text).expect(201);
+  return (body as { id: string }).id;
+}
+let drafted = 0;
+export async function draftBody(world: World, fields: object = {}) {
+  return {
+    name: 'Clinic booking',
+    key: `CLN${(drafted += 1)}`,
+    files: [await newFile(world)],
+    sprintWeeks: 2,
+    startsOn: '2027-01-04',
+    sprintPoints: 24,
+    ...fields,
+  };
+}
+/** A draft that the developer made, once it is ready. No AI is asked for a list of tasks. */
+export async function newDraft(world: World, fields: object = {}) {
+  const path = `${world.base}/project-drafts`;
+  const { body } = await world.developer.post(path, await draftBody(world, fields)).expect(201);
+  const draft = `${path}/${(body as { id: string }).id}`;
+  await vi.waitFor(async () => {
+    const { body } = await world.developer.get(draft).expect(200);
+    expect((body as { state: string }).state).toBe('ready');
+  });
+  return draft;
+}
+
 /** A rule the project manager made, turned off. */
 export async function newRule(world: World, fields: object = {}) {
   const { body } = await world.manager
@@ -180,6 +214,41 @@ export const workspaceRoutes: Record<string, RouteCase> = {
   'PATCH /ai/settings': {
     request: (w) => ({ path: `${w.base}/ai/settings`, body: { monthlyLimitCents: 300 } }),
     expect: adminsOnly(200),
+  },
+  // Everyone in a workspace may create projects, so everyone may draft one. A draft is only for the
+  // person who made it: for admins too, those of others don't exist.
+  'POST /project-drafts/files': {
+    request: (w) => ({ path: `${w.base}/project-drafts/files`, file: tasks }),
+    expect: everyone(201),
+  },
+  'DELETE /project-drafts/files/:id': {
+    request: async (w) => ({ path: `${w.base}/project-drafts/files/${await newFile(w)}` }),
+    expect: { ...everyone(404), developer: 204 },
+  },
+  'GET /project-drafts': {
+    request: (w) => ({ path: `${w.base}/project-drafts` }),
+    expect: everyone(200),
+  },
+  // The files belong to someone else, or the last draft is still being written.
+  'POST /project-drafts': {
+    request: async (w) => ({ path: `${w.base}/project-drafts`, body: await draftBody(w) }),
+    expect: { ...everyone(409), developer: 201 },
+  },
+  'GET /project-drafts/:id': {
+    request: async (w) => ({ path: await newDraft(w) }),
+    expect: { ...everyone(404), developer: 200 },
+  },
+  'PUT /project-drafts/:id/choices': {
+    request: async (w) => ({ path: `${await newDraft(w)}/choices`, body: { unticked: ['t1'] } }),
+    expect: { ...everyone(404), developer: 204 },
+  },
+  'POST /project-drafts/:id/create': {
+    request: async (w) => ({ path: `${await newDraft(w)}/create` }),
+    expect: { ...everyone(404), developer: 201 },
+  },
+  'DELETE /project-drafts/:id': {
+    request: async (w) => ({ path: await newDraft(w) }),
+    expect: { ...everyone(404), developer: 204 },
   },
   'GET /github': { request: (w) => ({ path: `${w.base}/github` }), expect: adminsOnly(200) },
   'POST /github/connect': {
