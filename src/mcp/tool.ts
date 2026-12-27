@@ -1,5 +1,9 @@
-import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/server';
-import type { z } from 'zod';
+import type {
+  CallToolResult,
+  StandardSchemaWithJSON,
+  ToolAnnotations,
+} from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import type { Ctx } from '../services/context.js';
 import { AppError } from '../services/errors.js';
 import { fieldNames, listOf, type Field } from '../services/workflow.js';
@@ -27,6 +31,32 @@ export const tool = <I extends z.ZodObject, O extends z.ZodObject>(
     run: (ctx: Ctx, input: z.output<I>) => Promise<z.input<O>>;
   },
 ): Tool => definition;
+
+/**
+ * A tool's output schema as clients see it, open to fields it doesn't name. Claude keeps the list of
+ * tools and checks every answer against it, also after an update of Kaj. Zod publishes objects as
+ * closed, and then a field that the update added makes a good answer look like a mistake. What Kaj
+ * sends stays strict: runTool drops whatever the tool doesn't declare.
+ */
+export const published = (output: z.ZodType): StandardSchemaWithJSON => {
+  const standard = output['~standard'];
+  return {
+    '~standard': {
+      ...standard,
+      jsonSchema: {
+        ...standard.jsonSchema,
+        output: ({ target }) =>
+          z.toJSONSchema(output, {
+            target,
+            io: 'output',
+            override: ({ jsonSchema }) => {
+              if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+            },
+          }),
+      },
+    },
+  };
+};
 
 export const hints: Record<Kind, ToolAnnotations> = {
   read: { readOnlyHint: true, openWorldHint: false },
