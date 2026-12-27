@@ -13,9 +13,11 @@ export type Sendable = {
   restore: (written: string) => string;
 };
 
-/** Blocks of code, quotes and repeated lines go. Names in code, and addresses, get a number instead. */
-export function forModel(text: string): Sendable {
-  const taken: string[] = [];
+/**
+ * Blocks of code, quotes and repeated lines go. Names in code, and addresses, get a number instead.
+ * Several texts that are sent together share "taken", so that a number means one thing in all of them.
+ */
+export function forModel(text: string, taken: string[] = []): Sendable {
   const hide = (what: string) => (found: string) => {
     const known = taken.indexOf(found);
     if (known >= 0) return `[${what} ${known + 1}]`;
@@ -50,3 +52,28 @@ export const sentencesOf = (text: string) =>
     .split(sentenceEnd)
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence !== '');
+
+export const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** The digits of any script, as the ones everybody's keyboard has. "১২" and "12" are the same. */
+const plainDigits = (text: string) =>
+  text.replace(/\p{Nd}/gu, (digit) => {
+    const code = digit.codePointAt(0)!;
+    let zero = code;
+    while (code - zero < 9 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero -= 1;
+    return String(code - zero);
+  });
+
+/** Numbers and quoted names in a draft that the text it is about doesn't have. */
+export function madeUp(draft: string, about: string) {
+  const [said, known] = [draft, about].map((text) => plainDigits(text).toLowerCase()) as [
+    string,
+    string,
+  ];
+  const numbers = new Set(known.match(/\d+(?:[.,:]\d+)*/g));
+  const quoted = [...said.matchAll(/[“"«]([^”"»]+)[”"»]/g)].map((match) => match[1]!.trim());
+  return [
+    ...(said.match(/\d+(?:[.,:]\d+)*/g) ?? []).filter((number) => !numbers.has(number)),
+    ...quoted.filter((name) => !known.includes(name)),
+  ];
+}

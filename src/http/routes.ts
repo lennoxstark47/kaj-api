@@ -6,6 +6,8 @@ import * as rules from '../services/automation/rules.js';
 import * as ruleLog from '../services/automation/log.js';
 import * as boardSettings from '../services/board-settings.js';
 import * as changes from '../services/changes.js';
+import { catchUpOnDiscussion } from '../services/catch-up/discussion.js';
+import { catchUp } from '../services/catch-up/known.js';
 import * as comments from '../services/comments.js';
 import * as github from '../services/github/connect.js';
 import * as linking from '../services/github/linking.js';
@@ -760,6 +762,28 @@ export const routes: Route[] = [
       response: c.issueActivity,
     },
     ({ params, query }, ctx) => issueViews.getIssueActivity(ctx, params.key, query),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/catch-up',
+    'project.view',
+    {
+      summary: 'Where an issue stands: what it waits for, and what changed last',
+      params: keyParam,
+      response: c.catchUp,
+    },
+    ({ params }, ctx) => catchUp(ctx, params.key),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/catch-up/discussion',
+    'ai.use',
+    {
+      summary: 'What a long discussion decided and left open, read by AI',
+      params: keyParam,
+      response: c.catchUpDiscussion,
+    },
+    ({ params }, ctx) => catchUpOnDiscussion(ctx, params.key),
   ),
   workspaceRoute(
     'post',

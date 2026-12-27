@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import type { ticketCheck } from '../src/contract/index.js';
 import { hasLongParagraph } from '../src/services/ticket-check/patterns.js';
-import { madeUp } from '../src/services/ticket-check/write.js';
+import { madeUp } from '../src/services/ai/text.js';
 import {
   sharedOpenRouter,
   worldWithAi,

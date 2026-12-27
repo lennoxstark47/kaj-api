@@ -11,7 +11,22 @@ const english: Record<string, string> = {
 };
 type Sentences = { sentences: { n: number; text: string }[] };
 
+type Discussion = { comments: { n: number; text: string }[] };
+
+/** "Agreed: ..." was decided and "Open: ..." wasn't. */
+function readDiscussion({ comments }: Discussion) {
+  if (comments.some(({ text }) => text.includes('Nobody can read this'))) return 'no answer';
+  const said = (label: string) =>
+    comments
+      .filter(({ text }) => text.startsWith(label))
+      .map(({ n, text }) => ({ text: text.slice(label.length), from: [n] }));
+  return JSON.stringify({ decided: said('Agreed: '), open: said('Open: ') });
+}
+
 function reply({ messages, response_format: format }: Body) {
+  if (format.json_schema.name === 'catch-up') {
+    return readDiscussion(JSON.parse(messages[1]!.content) as Discussion);
+  }
   const { sentences } = JSON.parse(messages[1]!.content) as Sentences;
   const all = sentences.map((one) => one.text).join(' ');
   if (format.json_schema.name === 'translate') {

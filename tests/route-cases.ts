@@ -549,6 +549,17 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}/activity` }),
     expect: projectMembers(200),
   },
+  'POST /issues/:key/catch-up': {
+    request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}/catch-up` }),
+    expect: projectMembers(200),
+  },
+  // There is nothing to read, which only those who may use AI hear.
+  'POST /issues/:key/catch-up/discussion': {
+    request: async (w) => ({
+      path: `${w.base}/issues/${(await newIssue(w)).key}/catch-up/discussion`,
+    }),
+    expect: issueWriters(409),
+  },
   'POST /issues/:key/comments': {
     request: async (w) => ({
       path: `${w.base}/issues/${(await newIssue(w)).key}/comments`,

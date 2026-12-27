@@ -1171,23 +1171,71 @@ export const comment = entry.extend({
   /** Whether you wrote it, so may edit or delete it. */
   own: z.boolean(),
 });
+const historyEntry = entry.extend({
+  kind: z.literal('change'),
+  /** It happened on GitHub. "by" is who connected it. */
+  throughGithub: z.boolean(),
+  action: z.string(),
+  field: z.string().nullable(),
+  oldValue: z.unknown(),
+  newValue: z.unknown(),
+});
 export const issueActivity = z.object({
-  entries: z.array(
-    z.discriminatedUnion('kind', [
-      comment,
-      entry.extend({
-        kind: z.literal('change'),
-        /** It happened on GitHub. "by" is who connected it. */
-        throughGithub: z.boolean(),
-        action: z.string(),
-        field: z.string().nullable(),
-        oldValue: z.unknown(),
-        newValue: z.unknown(),
-      }),
-    ]),
-  ),
+  entries: z.array(z.discriminatedUnion('kind', [comment, historyEntry])),
   /** Older entries exist. Ask again with a higher limit. */
   more: z.boolean(),
+});
+/** Where a statement comes from, so that anyone can check it. */
+const source = z.discriminatedUnion('kind', [
+  entry.extend({ kind: z.literal('comment') }),
+  entry.extend({ kind: z.literal('change'), throughGithub: z.boolean() }),
+  z.object({
+    kind: z.literal('pull'),
+    repository: z.string(),
+    number: z.number().int(),
+    url: z.string(),
+    updatedAt: when,
+  }),
+  z.object({ kind: z.literal('issue'), key: z.string(), title: z.string(), status }),
+]);
+const statement = z.object({ text: z.string(), sources: z.array(source).min(1) });
+/** Where an issue stands, as far as Kaj can tell by itself. No model is asked. */
+export const catchUp = z.object({
+  finishedAt: when.nullable(),
+  /** The most pressing first. Empty when it is finished, or waits for nothing that Kaj can see. */
+  waitingFor: z.array(
+    statement.extend({
+      kind: z.enum([
+        'status',
+        'changes',
+        'checks',
+        'review',
+        'merge',
+        'answer',
+        'subtask',
+        'assignee',
+      ]),
+    }),
+  ),
+  /** The latest changes, newest first. Those of a description come without its text. */
+  changes: z.array(historyEntry),
+  discussion: z.object({
+    /** few: quicker to read than to summarise. off: AI is off, or not for this person. */
+    ai: z.enum(['few', 'off', 'ready']),
+    /** Changes when the comments do. Empty unless it is ready. */
+    version: z.string(),
+  }),
+});
+/** What the comments decided and left open, by a model. Each statement names its comments. */
+export const catchUpDiscussion = z.object({
+  decided: z.array(statement),
+  open: z.array(statement),
+  writtenAt: when,
+  /** The comments it was written about. The same as in catchUp while nothing changed. */
+  version: z.string(),
+  /** How many comments were read, the newest ones, and how many there are. */
+  read: z.number().int(),
+  total: z.number().int(),
 });
 const change = entry.extend({
   /** It happened on GitHub. "by" is who connected it. */

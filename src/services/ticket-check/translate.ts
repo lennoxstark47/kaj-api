@@ -35,6 +35,7 @@ const job: Job<Translation> = {
   mostTokensOut: 2500,
   // Each sentence is remembered by itself, so after a small change only the new one is paid for.
   remember: false,
+  instead: 'You can still write it yourself.',
 };
 
 /** What stands before the words of a line: "- ", "## ", "1. ", "**". Any script's digits can count. */
@@ -103,7 +104,7 @@ async function translate(ctx: Ctx, sentences: string[]): Promise<Map<string, str
   const known = await recall(ctx, [...print.values()]);
   const found = new Map<string, string>();
   for (const [sentence, its] of print) {
-    const english = z.string().safeParse(known.get(its));
+    const english = z.string().safeParse(known.get(its)?.answer);
     if (english.success) found.set(sentence, english.data);
   }
   const missing = sentences.filter((sentence) => !found.has(sentence));
