@@ -206,6 +206,14 @@ describe('a ticket in another language', () => {
     expect(router.asked).toEqual([]);
   });
 
+  it('is not sent while only its title is written', async () => {
+    const answer = await translated({ ...bangla, description: '' });
+    expect(answer.findings.map((finding) => finding.title)).toEqual([
+      'Describe what should happen',
+    ]);
+    expect(router.asked).toEqual([]);
+  });
+
   it('is refused when it is too long, and for a viewer', async () => {
     await translated({ ...bangla, description: 'টাকা ফেরত দিন '.repeat(500) }, undefined, 400);
     await translated(bangla, world.viewer, 403);

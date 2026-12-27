@@ -291,6 +291,7 @@ describe('what could be clearer in issues that Claude creates', () => {
     expect(
       await told([
         { title: 'Give people their money back when they cancel' },
+        { title: 'Refunds', description: 'Give people their money back when they cancel.' },
         { title: 'Give people their money back', description: clear },
         { title: 'Refunds', type: 'epic' },
         {
@@ -299,7 +300,8 @@ describe('what could be clearer in issues that Claude creates', () => {
         },
       ]),
     ).toEqual([
-      ['It doesn’t say when it’s done'],
+      ['Describe what should happen'],
+      ['How will you know it’s finished?'],
       undefined,
       undefined,
       ['This looks like 3 pieces of work: Show the total; Send an email; Tell the shop'],

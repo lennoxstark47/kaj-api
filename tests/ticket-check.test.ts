@@ -51,8 +51,9 @@ describe('the end of a ticket', () => {
     expect(check({ description: 'Give people their money back.' })).toEqual([
       {
         kind: 'end',
-        title: 'It doesn’t say when it’s done',
-        detail: 'Add a line that starts with “Done when”.',
+        title: 'How will you know it’s finished?',
+        detail:
+          'Add one sentence that anyone can check. For example: “Done when: a customer can download the invoice as a PDF.”',
         add: 'Done when:',
         pieces: [],
         words: [],
@@ -127,6 +128,26 @@ describe('a bug', () => {
   });
 });
 
+describe('an empty description', () => {
+  it.each(['story', 'task'] as const)('gets one hint, in a %s in any language', (type) => {
+    for (const title of ['Implement Teams plugin', 'Improve it', 'টিমস প্লাগইন বানান']) {
+      expect(check({ type, title, description: ' \n' })).toMatchObject([
+        { kind: 'short', title: 'Describe what should happen', add: null },
+      ]);
+    }
+  });
+  it('gets the lines to fill in, in a bug', () => {
+    for (const title of ['Better total', 'মোট দাম ভুল']) {
+      expect(check({ type: 'bug', title, description: '' })).toMatchObject([
+        { kind: 'steps', add: 'Steps:\nExpected:\nHappened:' },
+      ]);
+    }
+  });
+  it('gets no other hint once that one is dismissed', () => {
+    expect(kinds({ title: 'Improve it', description: '' }, ['short'])).toEqual([]);
+  });
+});
+
 describe('several pieces', () => {
   const list = '- Give the money back\n- Send an email\n- Update the history';
 
@@ -148,6 +169,20 @@ describe('several pieces', () => {
       'Show it in the order history',
       'Tell the pharmacy',
     ]);
+  });
+
+  it('are found in what people do with money and news', () => {
+    for (const first of ['Refund the money', 'Return the money', 'Give the money back']) {
+      const description = `${first} for a cancelled order. Show it on the order page. Inform the pharmacy.`;
+      expect(check({ description })!.map((finding) => finding.pieces)).toContainEqual([
+        `${first} for a cancelled order`,
+        'Show it on the order page',
+        'Inform the pharmacy',
+      ]);
+    }
+    // The noun isn't an order.
+    const refunds = 'Refunds are slow. Returns take a week. Information is missing.';
+    expect(kinds({ description: refunds })).toEqual(['end']);
   });
 
   it('aren’t a list of things, a list of checks, or a checklist', () => {
@@ -241,10 +276,12 @@ describe('through the API', () => {
   const unchecked = { checked: false, findings: [], otherLanguage: false, longParagraph: false };
 
   it('answers, and says when it can’t judge', async () => {
-    const answer = await ask();
+    const answer = await ask(world.developer, { description: 'Pay it back' });
     expect(answer.checked).toBe(true);
     expect(answer.findings.map((finding) => finding.kind)).toEqual(['end', 'short']);
-    expect((await ask(world.developer, { dismissed: ['end'] })).findings).toHaveLength(1);
+    expect(
+      (await ask(world.developer, { description: 'Pay it back', dismissed: ['end'] })).findings,
+    ).toHaveLength(1);
     expect(await ask(world.developer, { type: 'epic' })).toEqual(unchecked);
   });
 

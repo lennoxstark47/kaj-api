@@ -37,7 +37,7 @@ const vagueWords =
 const story = /(?:^|\n)[*_ \t]*as an? [^\n]{1,200}?,? i can(?![\p{L}\p{N}])/iu;
 
 const orders =
-  'add|allow|ask|assign|build|calculate|change|check|choose|clean|close|connect|copy|count|create|delete|disable|display|draw|email|enable|explain|export|find|fix|give|hide|import|include|keep|let|link|list|log|make|mark|move|notify|open|pay|print|read|record|refuse|reject|remove|rename|replace|save|search|send|set|show|sort|split|start|stop|store|support|tell|test|update|upload|use|warn|write';
+  'add|allow|ask|assign|build|calculate|change|check|choose|clean|close|connect|copy|count|create|delete|disable|display|draw|email|enable|explain|export|find|fix|give|hide|import|include|inform|keep|let|link|list|log|make|mark|move|notify|open|pay|print|read|record|refund|refuse|reject|remove|rename|replace|return|save|search|send|set|show|sort|split|start|stop|store|support|tell|test|update|upload|use|warn|write';
 const order = new RegExp(`^(?:${orders})(?![\\p{L}\\p{N}'’-])`, 'iu');
 const andOrder = new RegExp(`,\\s+(?:and|then|and then)\\s+(?=(?:${orders})\\s)`, 'iu');
 
@@ -183,32 +183,46 @@ export function canRead(text: string) {
   return others * 4 <= words.length;
 }
 
+const describeIt: Finding = {
+  kind: 'short',
+  title: 'Describe what should happen',
+  detail: 'Someone who wasn’t there may not know what to do.',
+  add: null,
+  pieces: [],
+  words: [],
+};
+const askForSteps = (started: string[]): Finding => ({
+  kind: 'steps',
+  title: 'It doesn’t say how to see the bug',
+  detail:
+    started.length > 0 ? finish(started) : 'Add the steps, what you expected and what happened.',
+  add: started.length > 0 ? null : 'Steps:\nExpected:\nHappened:',
+  pieces: [],
+  words: [],
+});
+
 /**
  * The findings, the most useful first, or null if this ticket isn't checked. An epic is a group, and
  * a subtask is read with its parent, so for both of them short is fine.
  */
 export function checkTicket(ticket: Ticket, dismissed: Finding['kind'][] = []): Finding[] | null {
   const all = `${ticket.title}\n${ticket.description}`;
-  if (ticket.type === 'epic' || ticket.type === 'subtask' || !canRead(all)) return null;
+  if (ticket.type === 'epic' || ticket.type === 'subtask') return null;
   const { empty, filled } = splitEmptyLabels(readLines(ticket.description));
   const text = filled.map((line) => line.text).join('\n');
+  // Nothing is written yet, in any language. One hint says it all, and there is nothing to ask AI.
+  if (text.trim() === '' && empty.length === 0) {
+    const hint = ticket.type === 'bug' ? askForSteps([]) : describeIt;
+    return dismissed.includes(hint.kind) ? [] : [hint];
+  }
+  if (!canRead(all)) return null;
   const found: Finding[] = [];
 
   const known = ticket.type === 'bug' && saysCause.test(text);
   const noSteps = ticket.type === 'bug' && !known && !saysSteps.test(text);
   if (noSteps) {
     const started = empty.filter((name) => bugLabels.test(name));
-    found.push({
-      kind: 'steps',
-      title: 'It doesn’t say how to see the bug',
-      detail:
-        started.length > 0
-          ? finish(started)
-          : 'Add the steps, what you expected and what happened.',
-      add: started.length > 0 ? null : 'Steps:\nExpected:\nHappened:',
-      pieces: [],
-      words: [],
-    });
+    found.push(askForSteps(started));
   }
   const hasChecklist = filled.some((line) => checkbox.test(line.text));
   // What was expected is also the end of a bug, so one finding is enough.
@@ -217,8 +231,11 @@ export function checkTicket(ticket: Ticket, dismissed: Finding['kind'][] = []): 
     const started = empty.filter((name) => endLabels.test(name));
     found.push({
       kind: 'end',
-      title: 'It doesn’t say when it’s done',
-      detail: started.length > 0 ? finish(started) : 'Add a line that starts with “Done when”.',
+      title: 'How will you know it’s finished?',
+      detail:
+        started.length > 0
+          ? finish(started)
+          : 'Add one sentence that anyone can check. For example: “Done when: a customer can download the invoice as a PDF.”',
       add: started.length > 0 ? null : 'Done when:',
       pieces: [],
       words: [],
