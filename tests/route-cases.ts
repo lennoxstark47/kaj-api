@@ -426,6 +426,13 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     }),
     expect: issueWriters(200),
   },
+  'POST /projects/:key/ticket-check': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/ticket-check`,
+      body: { title: 'Refunds', type: 'task' },
+    }),
+    expect: issueWriters(200),
+  },
   'GET /projects/:key/sprints': {
     request: (w) => ({ path: `${w.base}/projects/MED/sprints` }),
     expect: projectMembers(200),

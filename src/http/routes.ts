@@ -17,6 +17,7 @@ import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
 import * as suggestions from '../services/suggestions/suggest.js';
+import * as ticketCheck from '../services/ticket-check/check.js';
 import * as time from '../services/time.js';
 import * as timesheets from '../services/timesheets.js';
 import * as tokens from '../services/tokens.js';
@@ -546,6 +547,18 @@ export const routes: Route[] = [
       response: c.backlogSuggestions,
     },
     ({ params, body }, ctx) => suggestions.suggestForList(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/ticket-check',
+    'issue.write',
+    {
+      summary: 'What could be clearer in an issue before it is created',
+      params: keyParam,
+      body: c.ticketCheckBody,
+      response: c.ticketCheck,
+    },
+    ({ params, body }, ctx) => ticketCheck.check(ctx, params.key, body),
   ),
   workspaceRoute(
     'get',

@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "ticket_check" boolean DEFAULT true NOT NULL;

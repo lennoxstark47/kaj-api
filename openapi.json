@@ -3452,6 +3452,9 @@
                       ],
                       "additionalProperties": false
                     },
+                    "ticketCheck": {
+                      "type": "boolean"
+                    },
                     "timeNotice": {
                       "anyOf": [
                         {
@@ -3508,6 +3511,7 @@
                     "epics",
                     "labels",
                     "time",
+                    "ticketCheck",
                     "timeNotice"
                   ],
                   "additionalProperties": false
@@ -3729,6 +3733,9 @@
                       ],
                       "additionalProperties": false
                     },
+                    "ticketCheck": {
+                      "type": "boolean"
+                    },
                     "timeNotice": {
                       "anyOf": [
                         {
@@ -3785,6 +3792,7 @@
                     "epics",
                     "labels",
                     "time",
+                    "ticketCheck",
                     "timeNotice"
                   ],
                   "additionalProperties": false
@@ -3877,6 +3885,9 @@
                     "type": "boolean"
                   },
                   "timesheetApproval": {
+                    "type": "boolean"
+                  },
+                  "ticketCheck": {
                     "type": "boolean"
                   }
                 }
@@ -4030,6 +4041,9 @@
                       ],
                       "additionalProperties": false
                     },
+                    "ticketCheck": {
+                      "type": "boolean"
+                    },
                     "timeNotice": {
                       "anyOf": [
                         {
@@ -4086,6 +4100,7 @@
                     "epics",
                     "labels",
                     "time",
+                    "ticketCheck",
                     "timeNotice"
                   ],
                   "additionalProperties": false
@@ -13584,6 +13599,200 @@
         }
       }
     },
+    "/api/v1/w/{workspace}/projects/{key}/ticket-check": {
+      "post": {
+        "summary": "What could be clearer in an issue before it is created",
+        "x-access": {
+          "kind": "workspace",
+          "permission": "issue.write"
+        },
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "epic",
+                      "story",
+                      "task",
+                      "bug",
+                      "subtask"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "description": {
+                    "default": "",
+                    "type": "string",
+                    "maxLength": 50000
+                  },
+                  "dismissed": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "steps",
+                        "end",
+                        "pieces",
+                        "vague",
+                        "short"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "title"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "checked": {
+                      "type": "boolean"
+                    },
+                    "findings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "steps",
+                              "end",
+                              "pieces",
+                              "vague",
+                              "short"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "add": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "pieces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "words": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "title",
+                          "detail",
+                          "add",
+                          "pieces",
+                          "words"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "checked",
+                    "findings"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "details"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{workspace}/projects/{key}/sprints": {
       "get": {
         "summary": "List sprints: the active one, then planned, then completed",
@@ -15607,6 +15816,23 @@
                   "project": {
                     "type": "string",
                     "maxLength": 10
+                  },
+                  "subtasks": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ]
+                    }
                   }
                 },
                 "required": [

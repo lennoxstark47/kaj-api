@@ -253,7 +253,7 @@ export async function createIssue(ctx: Ctx, input: z.infer<typeof createIssueBod
   });
 }
 
-/** The project must be locked. Returns the new issue's id. */
+/** The project must be locked. Returns the new issue's id. Its subtasks are created with it. */
 export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: NewIssue) {
   requirePermission(ctx, 'issue.write', project);
   requireOpenProject(project);
@@ -266,6 +266,9 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
   if (input.assigneeId) await findAssignee(tx, project, input.assigneeId);
   const parent = input.parent ? await findParent(tx, project, input.parent) : null;
   requireNesting(input.type, parent);
+  if (input.subtasks?.length && (input.type === 'epic' || input.type === 'subtask')) {
+    throw invalid({ subtasks: 'Only a story, task or bug can have subtasks' });
+  }
   if (input.sprintId) {
     requireSprintFits(input.type);
     await findOpenSprint(tx, project, input.sprintId);
@@ -311,6 +314,11 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
     action: 'issue.created',
     newValue: { type: input.type, title: input.title },
   });
+  // One after the other, so their numbers and their order are those the person gave.
+  for (const { title } of input.subtasks ?? []) {
+    const parentKey = `${project.key}-${issue!.number}`;
+    await createIn(tx, ctx, project, { type: 'subtask', title, parent: parentKey });
+  }
   if (input.sprintId) await saveToday(tx, project.id);
   return issue!.id;
 }

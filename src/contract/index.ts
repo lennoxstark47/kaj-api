@@ -93,7 +93,14 @@ const version = z.int().min(1);
 export const createIssueBody = issueFields
   .partial()
   .required({ type: true, title: true })
-  .extend({ project: z.string().trim().max(10) });
+  .extend({
+    project: z.string().trim().max(10),
+    /** Created with it, in this order. All of them are created, or nothing is. */
+    subtasks: z
+      .array(z.object({ title: issueTitle }))
+      .max(20, 'Use 20 subtasks or fewer')
+      .optional(),
+  });
 export const updateIssueBody = issueFields
   .partial()
   .extend({ version })
@@ -187,6 +194,15 @@ export const suggestionsBody = z.union(
 );
 /** Which list: a sprint, or empty for the backlog. */
 export const backlogSuggestionsBody = z.object({ sprintId: id.nullable() });
+const findingKind = z.enum(['steps', 'end', 'pieces', 'vague', 'short']);
+/** The text of an issue that is being written. */
+export const ticketCheckBody = z.object({
+  type: issueType,
+  title: issueTitle,
+  description: longText(50_000).default(''),
+  /** What the person doesn't want to hear about this one again. */
+  dismissed: z.array(findingKind).max(20).default([]),
+});
 export const boardQuery = z.object({
   /** Separated by commas. Epics and subtasks are left out unless asked for. */
   types: z
@@ -273,6 +289,8 @@ export const updateProjectBody = z
     /** Whether everyone who can log time sees each other's, from now on. */
     timeShared: z.boolean(),
     timesheetApproval: z.boolean(),
+    /** Whether Kaj says what could be clearer in a new issue. */
+    ticketCheck: z.boolean(),
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Send something to change');
@@ -791,6 +809,8 @@ export const project = z.object({
     sharedFrom: when.nullable(),
     approval: z.boolean(),
   }),
+  /** Whether Kaj says what could be clearer in a new issue. */
+  ticketCheck: z.boolean(),
   /** Someone changed the time settings in the last 30 days, since you joined. Not your own change. */
   timeNotice: z
     .object({
@@ -1067,6 +1087,24 @@ export const backlogSuggestions = z.object({
   ),
   /** Everyone who could take one, with the points they have open now. */
   people: z.array(person.extend({ openPoints: z.number().int() })),
+});
+/** One thing that could be clearer. Nobody has to do anything about it. */
+export const ticketFinding = z.object({
+  kind: findingKind,
+  title: z.string(),
+  detail: z.string().nullable(),
+  /** To put at the end of the description and finish. Empty when there is nothing to put there. */
+  add: z.string().nullable(),
+  /** What could each be a subtask. */
+  pieces: z.array(z.string()),
+  /** The words it is about, in small letters. */
+  words: z.array(z.string()),
+});
+export const ticketCheck = z.object({
+  /** False when it is off for the project, or Kaj can't judge this one. That doesn't mean it is clear. */
+  checked: z.boolean(),
+  /** At most three, the most useful first. */
+  findings: z.array(ticketFinding),
 });
 const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean(), rule: byRule });
 export const comment = entry.extend({
