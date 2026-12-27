@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { Job } from '../../src/services/ai/ask.js';
-import { askOpenRouter, readKey, readPrices } from '../../src/services/ai/openrouter.js';
+import { askOpenRouter, readKey, readOffers } from '../../src/services/ai/openrouter.js';
 import { chosen, type JobName } from '../../src/services/ai/models.js';
 import { checkTicket, type Finding } from '../../src/services/ticket-check/patterns.js';
 import { prepareTranslation, takeApart } from '../../src/services/ticket-check/translate.js';
@@ -188,7 +188,7 @@ async function run(model: string) {
 }
 
 const before = (await readKey(key))?.spent ?? 0;
-const [results, prices] = await Promise.all([Promise.all(models.map(run)), readPrices()]);
+const [results, offers] = await Promise.all([Promise.all(models.map(run)), readOffers()]);
 
 const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
 const lines = [
@@ -218,7 +218,9 @@ for (const job of jobs) {
 console.log(lines.join('\n'));
 const total = sum(results.flatMap(({ outcomes }) => outcomes.map((one) => one.cost)));
 console.log(`\nIn all: $${total.toFixed(5)}`);
-for (const { model } of results) if (!prices.has(model)) console.log(`${model} is gone`);
+for (const { model } of results) {
+  if (!offers.has(model)) console.log(`No provider that Kaj may use has ${model}`);
+}
 
 if (file) {
   const cell = (text: string) => text.replaceAll('|', '/').replace(/\s+/g, ' ');

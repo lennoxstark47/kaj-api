@@ -19,6 +19,8 @@ import { createToken } from '../src/services/tokens.js';
 import { addDays, mondayOf } from '../src/services/calendar.js';
 import { createWorkspace } from '../src/services/workspace-admin.js';
 
+const timeZone = 'Asia/Dhaka';
+
 /** The invented people and projects from the Figma file. Uses the services, so rules and history apply. */
 export async function seed(ownerUrl: string, password: string) {
   const email = (name: string) => `${name.split(' ')[0]!.toLowerCase()}@example.com`;
@@ -26,7 +28,7 @@ export async function seed(ownerUrl: string, password: string) {
     const { workspaceId, userId } = await createWorkspace(ownerUrl, {
       slug,
       name,
-      timeZone: 'Asia/Dhaka',
+      timeZone,
       admin: { email: email(adminName), name: adminName, password },
     });
     return {
@@ -90,8 +92,9 @@ export async function seed(ownerUrl: string, password: string) {
 
 type People = Record<'nadia' | 'arif' | 'priya' | 'tom', Ctx>;
 
-const day = (offset: number) =>
-  new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const written = new Intl.DateTimeFormat('en-CA', { timeZone });
+/** A day where the workspace is. In UTC it can be the day before, and on a Monday the week before. */
+const day = (offset: number) => written.format(Date.now() + offset * 86_400_000);
 
 /** A sprint that started a week ago and ends in a week. */
 async function runningSprint(manager: Ctx, project: string, name: string) {

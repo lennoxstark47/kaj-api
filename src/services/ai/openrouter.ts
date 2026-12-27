@@ -176,23 +176,40 @@ export async function readKey(key: string): Promise<{ spent: number } | null> {
   }
 }
 
-const listAnswer = z.object({
+/** Everything that bodyFor() sends and that a provider may not know. It is then never asked. */
+const mustSupport = [
+  'response_format',
+  'structured_outputs',
+  'reasoning',
+  'max_tokens',
+  'temperature',
+];
+
+const offersAnswer = z.object({
   data: z.array(
     z.object({
-      id: z.string(),
+      model_id: z.string(),
       pricing: z.object({ prompt: z.coerce.number(), completion: z.coerce.number() }),
+      supported_parameters: z.array(z.string()).catch([]),
     }),
   ),
 });
-/** The public list, with prices in dollars for a million tokens. No key and no text are sent. */
-export async function readPrices(): Promise<Map<string, { in: number; out: number }>> {
-  const what = 'list models';
-  const answer = listAnswer.safeParse(await send('/models', { what, seconds: 30 }));
+export type Price = { in: number; out: number };
+/**
+ * What the providers that Kaj may use ask for each model, in dollars for a million tokens: those that
+ * keep nothing, know every setting and stay below the most that Kaj pays. The list of models has only
+ * one price for each, which can be of a provider that Kaj never uses. No key and no text are sent.
+ */
+export async function readOffers(): Promise<Map<string, Price[]>> {
+  const what = 'list providers';
+  const answer = offersAnswer.safeParse(await send('/endpoints/zdr', { what, seconds: 30 }));
   if (!answer.success) throw new OpenRouterError(200, what, 'something_unexpected');
-  return new Map(
-    answer.data.data.map(({ id, pricing }) => [
-      id,
-      { in: pricing.prompt * 1e6, out: pricing.completion * 1e6 },
-    ]),
-  );
+  const offers = new Map<string, Price[]>();
+  for (const { model_id: model, pricing, supported_parameters: supports } of answer.data.data) {
+    const price = { in: pricing.prompt * 1e6, out: pricing.completion * 1e6 };
+    if (price.in > mostPrice.in || price.out > mostPrice.out) continue;
+    if (!mustSupport.every((setting) => supports.includes(setting))) continue;
+    offers.set(model, [...(offers.get(model) ?? []), price]);
+  }
+  return offers;
 }

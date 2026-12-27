@@ -177,6 +177,7 @@ describe('a statement is dropped', () => {
     ['names one that doesn’t exist', { text: 'Two at most.', from: [2, 99] }],
     ['has a number that its comments don’t', { text: 'It takes 3 days.', from: [2] }],
     ['quotes what its comments don’t say', { text: 'The page says “Paid”.', from: [2] }],
+    ['is in another language', { text: 'Höchstens zwei Apotheken sind erlaubt.', from: [2] }],
     ['is empty', { text: '  ', from: [2] }],
     ['is far too long', { text: 'x'.repeat(301), from: [2] }],
   ])('when it %s', async (_why, bad) => {

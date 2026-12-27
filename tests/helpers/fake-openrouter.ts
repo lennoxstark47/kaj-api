@@ -26,6 +26,13 @@ export type Says =
 /** By the job, such as "write". n is 1 for the first question. */
 export type Reply = (body: Body, n: number) => Says;
 
+const everySetting = [
+  'response_format',
+  'structured_outputs',
+  'reasoning',
+  'max_tokens',
+  'temperature',
+];
 export const goodKey = 'sk-or-v1-test-only-0123456789abcdef';
 
 /** It refuses what Kaj must never send: a question without the settings that keep the text private. */
@@ -56,7 +63,8 @@ export async function startFakeOpenRouter(first: Reply = () => '{}') {
     spent: 0,
     /** Answers everything with this status, as if it were down. */
     down: null as number | null,
-    prices: new Map<string, [number, number]>(),
+    /** What providers that keep nothing ask, in dollars for a million tokens. */
+    offers: [] as { model: string; in: number; out: number; supports?: string[] }[],
   };
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -75,11 +83,12 @@ export async function startFakeOpenRouter(first: Reply = () => '{}') {
       const body = sent ? (JSON.parse(sent) as Body) : null;
       asked.push({ path, key, body });
       if (state.down !== null) return refuse(state.down);
-      if (path === '/api/v1/models') {
+      if (path === '/api/v1/endpoints/zdr') {
         return send(200, {
-          data: [...state.prices].map(([id, [prompt, completion]]) => ({
-            id,
-            pricing: { prompt: String(prompt / 1e6), completion: String(completion / 1e6) },
+          data: state.offers.map(({ model, supports = everySetting, ...price }) => ({
+            model_id: model,
+            pricing: { prompt: String(price.in / 1e6), completion: String(price.out / 1e6) },
+            supported_parameters: supports,
           })),
         });
       }
