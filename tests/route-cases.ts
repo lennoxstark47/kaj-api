@@ -445,7 +445,7 @@ export const workspaceRoutes: Record<string, RouteCase> = {
   'POST /projects/:key/ticket-check/translated': {
     request: (w) => ({
       path: `${w.base}/projects/MED/ticket-check/translated`,
-      body: { title: 'টাকা ফেরত', type: 'task' },
+      body: { title: 'টাকা ফেরত', description: 'টাকা ফেরত দিন।', type: 'task' },
     }),
     expect: issueWriters(409),
   },

@@ -43,7 +43,11 @@ describe('AI', () => {
     await write(world).expect(409);
     // Everything that code does by itself goes on.
     const check = await world.developer
-      .post(`${world.base}/projects/MED/ticket-check`, { type: 'task', title: 'টাকা ফেরত' })
+      .post(`${world.base}/projects/MED/ticket-check`, {
+        type: 'task',
+        title: 'টাকা ফেরত',
+        description: 'টাকা ফেরত দিন।',
+      })
       .expect(200);
     expect(check.body).toMatchObject({ checked: false, otherLanguage: true });
     const { body: refused } = await world.admin

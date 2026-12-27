@@ -204,10 +204,8 @@
     "type": "task",
     "title": "Set up monitoring, nightly backups and workspace limits",
     "description": "",
-    "found": ["end"],
-    "marks": {
-      "end": "useful"
-    }
+    "found": ["short"],
+    "marks": {}
   },
   {
     "key": "KAJ-38",
@@ -262,9 +260,8 @@
     "type": "story",
     "title": "GitHub test",
     "description": "",
-    "found": ["end", "short"],
+    "found": ["short"],
     "marks": {
-      "end": "useful",
       "short": "useful"
     }
   },
