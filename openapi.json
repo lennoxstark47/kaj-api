@@ -4785,6 +4785,50 @@
                                 "additionalProperties": false
                               }
                             },
+                            "setAside": {
+                              "default": [],
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "document": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "page": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "under": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "sentences": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "document",
+                                  "page",
+                                  "under",
+                                  "sentences"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "questions": {
                               "type": "array",
                               "items": {
@@ -4993,6 +5037,7 @@
                             "sprints",
                             "tickets",
                             "leftOut",
+                            "setAside",
                             "questions",
                             "deadline",
                             "workflow"
@@ -5554,6 +5599,50 @@
                                 "additionalProperties": false
                               }
                             },
+                            "setAside": {
+                              "default": [],
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "document": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "page": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "under": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "sentences": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "document",
+                                  "page",
+                                  "under",
+                                  "sentences"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "questions": {
                               "type": "array",
                               "items": {
@@ -5762,6 +5851,7 @@
                             "sprints",
                             "tickets",
                             "leftOut",
+                            "setAside",
                             "questions",
                             "deadline",
                             "workflow"

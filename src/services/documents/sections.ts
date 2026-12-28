@@ -7,6 +7,8 @@ export type SectionKind =
   | 'about'
   /** Why, how it is today, and what a lawyer added. Now and then something is asked for here too. */
   | 'around'
+  /** Of a tender: warranty, maintenance, who owns the work. Never sent to a model. */
+  | 'terms'
   /** What is kept for another time. */
   | 'later'
   | 'work';
@@ -49,8 +51,10 @@ const bidding = word(
 const titleOfTender =
   /(?:request|call|invitation) (?:for|to)|(?<!\p{L})(?:rf[pqts]|tender)(?!\p{L})(?: document)?(?: for|$|[ :–-]+\p{Lu})/iu;
 const isBidding = (heading: string) => bidding.test(heading) && !titleOfTender.test(heading);
-const contract = word(
-  'warrant(?:y|ies)|amc|(?:support|maintenance) (?:and|&) (?:support|maintenance)|service levels?|slas?|intellectual property|ipr?|ownership|non-disclosure|nda|vendors?|suppliers?|contractors?|consultants?|bidder.s',
+const contract = word('vendors?|suppliers?|contractors?|consultants?|bidder.s');
+/** What holds after the work, or for whoever does it. No issue comes from it, but nobody should miss it. */
+const terms = word(
+  'warrant(?:y|ies)|amc|(?:support|maintenance) (?:and|&) (?:support|maintenance)|service levels?|slas?|intellectual property|ipr?|ownership|non-disclosure|nda',
 );
 const later = word(
   "later (?:version|release|phase|on|stage)|comes? later|for later|not (?:part of (?:this|the first)|included|in scope|needed (?:yet|now|for the first)|(?:yet )?(?:in|for) (?:(?:the|this|our) (?:first|1st|initial|current) (?:version|release|phase|step|stage|round)|this (?:version|release|phase)))|out of scope|out-of-scope|exclusions?|excluded|future (?:version|release|work|phase)s?|(?:second|2nd|next) (?:version|release|phase)|(?:version|release|phase) (?:2|two)|v2|parked?|after (?:the )?(?:first (?:version|release|phase)|launch|go[- ]?live)|nice[- ]to[- ]haves?|leave (?:it|that|this|them) until|wish ?list|won[’']t have|postponed?|once the .{3,30} has proved itself",
@@ -93,6 +97,7 @@ function kindOf(headings: string[], inTender: boolean): SectionKind {
     if (saysLater(heading) || laterAlone.test(heading)) return 'later';
     if (about.test(heading) || ofDocument.test(heading)) return 'about';
     if (inTender && isBidding(heading)) return 'about';
+    if (inTender && terms.test(heading)) return 'terms';
     if (around.test(heading) || (inTender && contract.test(heading))) return 'around';
   }
   return 'work';

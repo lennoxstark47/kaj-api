@@ -222,6 +222,13 @@ async function write(
   return 'draft' in result || here.stopped;
 }
 
+/** As many as would be created now: those that are ticked, and what was added to them. */
+const issuesKept = sql<number>`(
+  select count(*)::int
+  from jsonb_array_elements(coalesce(${projectDrafts.draft} -> 'tickets', '[]')) one
+  where not coalesce(${projectDrafts.choices} -> 'unticked', '[]') @> jsonb_build_array(one -> 'id')
+) + coalesce(jsonb_array_length(${projectDrafts.choices} -> 'added'), 0)`;
+
 export async function listDrafts(ctx: Ctx): Promise<z.input<typeof projectDraftSummary>[]> {
   requirePermission(ctx, 'project.create');
   const rows = await withWorkspace(ctx, (tx) =>
@@ -233,7 +240,7 @@ export async function listDrafts(ctx: Ctx): Promise<z.input<typeof projectDraftS
         state: projectDrafts.state,
         createdAt: projectDrafts.createdAt,
         expiresAt: projectDrafts.expiresAt,
-        issues: sql<number>`coalesce(jsonb_array_length(${projectDrafts.draft} -> 'tickets'), 0)`,
+        issues: issuesKept,
       })
       .from(projectDrafts)
       .where(mine(ctx))

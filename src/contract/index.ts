@@ -1247,6 +1247,20 @@ export const draftedProject = z.object({
   leftOut: z.array(
     draftTicket.extend({ why: z.enum(['later', 'done', 'no_work', 'not_sure', 'too_many']) }),
   ),
+  /**
+   * Where the other sentences stand that nothing was made of, so that nothing is left out unseen.
+   * Drafts from before KDEV-80 don't have it.
+   */
+  setAside: z
+    .array(
+      z.object({
+        document: z.int(),
+        page: z.int().nullable(),
+        under: z.string().nullable(),
+        sentences: z.int(),
+      }),
+    )
+    .default([]),
   questions: z.array(
     z.object({
       id: z.string(),

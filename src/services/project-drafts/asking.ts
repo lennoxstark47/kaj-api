@@ -57,14 +57,16 @@ const ticketsJob: Job<z.infer<typeof answered>> = {
     'You get JSON: epics, each with its number, and sentences, each with its number n under the heading where it stands.',
     'Make a ticket for everything that the software must do, that the team must build, or that must be prepared for it. Go through the sentences one by one, so that none is forgotten. Also when a sentence says it indirectly, such as a complaint about something that the software should make better.',
     'One sentence can ask for two different things: then make two tickets. Several sentences can ask for the same thing: then make one ticket and name them all. A sentence that only says why the next one is needed belongs to the ticket of the next one.',
-    'Make no ticket from a sentence that asks for nothing: how things are done today, history, reasons, opinions, meetings, people, contracts, how companies can bid for the work and how their bids are judged, goals that the project hopes to reach, and tasks that have nothing to do with the software. Look at the heading: under one about today, the background or the present situation, sentences describe what the software will replace, so they hardly ever ask for anything.',
+    'A short line of a list, such as "Room booking", can be a feature of its own. Never put a line into the ticket of another one when the title and done of that ticket don’t say it: give it its own.',
+    'Make no ticket from a line that only says who uses the software and for what. Other sentences say what they need.',
+    'Make no ticket from a sentence that asks for nothing: how things are done today, history, reasons, opinions, meetings, people, contracts, warranties, secrecy, who owns the work, advice and settings for whoever uses a tool, how companies can bid for the work and how their bids are judged, goals that the project hopes to reach, and tasks that have nothing to do with the software. Look at the heading: under one about today, the background or the present situation, sentences describe what the software will replace, so they hardly ever ask for anything.',
     'from: the numbers of the sentences that ask for it.',
     'title: at most 10 words that say what someone can do or what the system does, such as "Patients cancel a visit online". Not a whole sentence, and no full stop.',
     'type: "story" for something that a user of the software sees or does, "task" for other work such as moving data or setting something up, "bug" for something that exists and is broken.',
     'epic: the number of the epic that fits best.',
     'done: one sentence of at most 25 words with a result that anyone can check, made only of what the sentences say, with their numbers. null if they say no more than the title.',
     'points: how much work it is compared with the others: 1, 2, 3, 5 or 8.',
-    'Never add a number, a name, a limit or a requirement that the sentences don’t say.',
+    'Never add a number, a name, a limit or a requirement that the sentences don’t say. When a sentence says "I" or "we" and not who that is, don’t guess: leave it open who does it.',
     'Keep marks such as [code 1] or [email 1] unchanged.',
     same,
     data,
@@ -174,12 +176,38 @@ export function inParts(asked: Asked[]): Asked[][] {
   return parts;
 }
 
+/** The beginnings of its words, so that "management" and "manage" are the same. */
+const beginnings = (text: string) =>
+  new Set(
+    (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) ?? [])
+      .filter((word) => !/^(?:and|the|for|with|from|all|any|each|its|their|are|can)$/.test(word))
+      .map((word) => word.slice(0, 4)),
+  );
+/**
+ * Whether a ticket says what a line of a list is about. "View invoices and payment history" doesn't
+ * say "Booking history and feedback", so nobody would find it there.
+ */
+export function isSaid(line: string | null, ticket: string) {
+  if (line === null) return true;
+  const said = beginnings(ticket);
+  const most = (text: string) => {
+    const wanted = [...beginnings(text)];
+    return wanted.filter((word) => said.has(word)).length * 2 > wanted.length;
+  };
+  // What stands in brackets explains the rest, so either is enough: "Compatibility (Android & iOS)".
+  const inside = (line.match(/\([^)]*\)/g) ?? []).join(' ');
+  const outside = line.replace(/\([^)]*\)/g, ' ');
+  return beginnings(line).size === 0 || most(outside) || most(inside);
+}
+
 const longestDone = 300;
+/** Tickets, and the lines that were put into one that doesn't say them. */
+export type Written = { tickets: Raw[]; apart: Asked[] };
 export function prepareTickets(asked: Asked[], epics: string[]) {
   const taken: string[] = [];
   const texts = asked.map(({ text }) => tidy(forModel(text, taken).text));
   const { restore } = forModel('', taken);
-  const prepared: Prepared<z.infer<typeof answered>, Raw[]> = {
+  const prepared: Prepared<z.infer<typeof answered>, Written> = {
     job: ticketsJob,
     text: JSON.stringify({
       epics: epics.map((name, index) => ({ epic: index + 1, name })),
@@ -190,11 +218,20 @@ export function prepareTickets(asked: Asked[], epics: string[]) {
     }),
     keep: ({ tickets }) => {
       const kept: Raw[] = [];
+      const apart = new Set<Asked>();
       for (const one of tickets) {
         const from = [...new Set(one.from)].filter((n) => asked[n - 1]).sort((a, b) => a - b);
         // Without a source nobody could check it, so it isn't kept.
         if (from.length === 0) continue;
-        const mine = from.map((n) => asked[n - 1]!);
+        const all = from.map((n) => asked[n - 1]!);
+        const said = all.filter(({ line }) =>
+          isSaid(line, restore(`${one.title}\n${one.done ?? ''}`)),
+        );
+        // One must stay, or it would come from nowhere.
+        const kind = said.length > 0 ? said : all.slice(0, 1);
+        // "The system shall include:" says nothing beside the line that it is about.
+        const mine = kind.some(({ intro }) => !intro) ? kind.filter(({ intro }) => !intro) : kind;
+        for (const other of all) if (!kind.includes(other)) apart.add(other);
         const theirs = [...from.map((n) => texts[n - 1]!), ...mine.map(({ under }) => under ?? '')];
         const honest = (words: string) =>
           madeUp(words, theirs.join('\n')).length === 0 &&
@@ -214,7 +251,9 @@ export function prepareTickets(asked: Asked[], epics: string[]) {
           why: mine.every(({ later }) => later) ? 'later' : null,
         });
       }
-      return kept.length > 0 || tickets.length === 0 ? kept : null;
+      if (kept.length === 0 && tickets.length > 0) return null;
+      const used = new Set(kept.flatMap(({ sources }) => sources.map(({ text }) => text)));
+      return { tickets: kept, apart: [...apart].filter(({ text }) => !used.has(text)) };
     },
   };
   return prepared;
