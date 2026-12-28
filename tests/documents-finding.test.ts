@@ -11,7 +11,7 @@ import { isAgainst } from '../src/services/project-drafts/describe.js';
 import { planSprints } from '../src/services/project-drafts/sprints.js';
 import { readTaskList } from '../src/services/project-drafts/task-list.js';
 import type { Raw } from '../src/services/project-drafts/tickets.js';
-import { deadlineIn, workflowIn } from '../src/services/project-drafts/words.js';
+import { deadlineIn, readWords, workflowIn } from '../src/services/project-drafts/words.js';
 
 type Key = {
   requirements: { id: string; document: string; text: string }[];
@@ -202,6 +202,108 @@ describe('finding what documents ask for', () => {
     ]);
     expect(withoutNumber('4.2 Reminders:')).toBe('Reminders');
     expect(withoutNumber('A new page')).toBe('A new page');
+  });
+});
+
+/** Invented, with the parts that real ones have. */
+const tender = [
+  '# Request for Proposal: a booking app for the rowing club',
+  'Submission Deadline: 31 July 2027',
+  '## Contents',
+  '- Scope',
+  '## 1. Functional Requirements',
+  '### Boats',
+  '- Boat reservations',
+  '- Weather warnings',
+  '## 2. Reports',
+  'The system shall include:',
+  '- Damage history',
+  '## 3. Current functionality',
+  '- A paper diary',
+  '## 4. Vendor Eligibility Criteria',
+  'Bidders must meet the following conditions:',
+  '- At least three apps delivered in five years',
+  '- Provide audited accounts',
+  '## 5. Instructions to bidders',
+  '### Documentation Requirements',
+  '- Bidders must submit two sealed envelopes',
+  '- Provide two references',
+  '## 6. Payment Schedule',
+  '- 20% shall be paid when the contract is signed',
+  '## 7. Timeline',
+  'The app must be live by 1 March 2028.',
+].join('\n');
+
+describe('a tender', () => {
+  const read = async (text = tender) =>
+    findAsked(await readDocument('Tender.md', new Uint8Array(Buffer.from(text))), 0).asked;
+
+  it('is searched for what is to be built, not for how to bid', async () => {
+    const asked = await read();
+    expect(asked.filter(({ sure }) => sure).map(({ text }) => text)).toEqual([
+      'Boat reservations',
+      'Weather warnings',
+      'Damage history',
+    ]);
+    const told = asked.filter(({ likely }) => likely).map(({ text }) => text);
+    expect(told).toContain('The app must be live by 1 March 2028.');
+    expect(told.join()).not.toMatch(/envelope|references|accounts|three apps|20%|diary/);
+    // It says what the list is about. That is sent, but is no work.
+    expect(asked.find(({ text }) => text.endsWith('include:'))).toMatchObject({ sure: false });
+  });
+
+  it('isn’t a list of tasks, although most of it is lists', async () => {
+    const lists = (heading: string) =>
+      markdown(
+        [
+          `## ${heading}`,
+          '- Book a boat',
+          '- Cancel a boat',
+          '- Show the weather',
+          '- Send a reminder the day before',
+          '- Print the list of all boats',
+          '## Evaluation of bids',
+          'A bidder may ask. A tender ends.',
+        ].join('\n'),
+      );
+    // The word stands there twice, and then three times.
+    expect(readTaskList(await lists('Work'), 0)).not.toBeNull();
+    expect(readTaskList(await lists('Work of this tender'), 0)).toBeNull();
+  });
+
+  it('keeps its work when its title speaks of a proposal', async () => {
+    const { blocks } = await markdown(
+      `# Request for Proposal: booking app\n## Boats\n- Boat reservations\n${'- For bidders\n'.repeat(3)}# Annex\n- A map`,
+    );
+    expect(place(blocks)[0]).toMatchObject({ under: 'Boats', section: 'work' });
+  });
+
+  it('has a deadline for the work, which isn’t the one for bids', async () => {
+    const document = await markdown(tender);
+    const placed = [{ placed: place(document.blocks), index: 0 }];
+    expect(readWords(placed, splitSentences).deadline?.day).toBe('2028-03-01');
+  });
+
+  it('is only what looks for a company: the same words are features elsewhere', async () => {
+    const shop =
+      '## Features\n### Offers\n- Send a quotation\n### Payment schedule\n- Pay in 30 days';
+    expect((await read(shop)).filter(({ sure }) => sure).map(({ text }) => text)).toEqual([
+      'Send a quotation',
+      'Pay in 30 days',
+    ]);
+  });
+
+  it('loses nothing after a table of contents when the next heading isn’t seen', async () => {
+    const text = [
+      '## Contents',
+      'Scope of the work',
+      'The club wants an app in which its members can book a boat and see what the weather will be.',
+      '- Members must cancel online',
+    ].join('\n\n');
+    expect((await read(text)).map((one) => [one.text.slice(0, 12), one.under])).toEqual([
+      ['The club wan', null],
+      ['Members must', null],
+    ]);
   });
 });
 
@@ -562,6 +664,11 @@ describe('what documents say about finishing', () => {
     ['We must be ready by 31 February 2027.', null],
     ['The clinic was founded on 1 March 2009.', null],
     ['It must be ready soon.', null],
+    ['Submission deadline: 31 July 2027', null],
+    ['Question submittal deadline Mar 6, 2027 @ 3pm', null],
+    ['Contract award (1 June 2027); kickoff (14 June 2027); launch (2 March 2028).', '2028-03-02'],
+    ['Contract award (1 June 2027); launch in March.', null],
+    ['Work starts on 1 June 2027 and must be ready by 2 March 2028.', '2028-03-02'],
   ])('finds the date in “%s”', (text, day) => {
     expect(deadlineIn(text)).toBe(day);
   });

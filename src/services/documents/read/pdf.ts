@@ -1,5 +1,16 @@
 import { getDocumentProxy } from 'unpdf';
-import { CantRead, mostLetters, readMark, tidy, type Block, type Read } from './shape.ts';
+import {
+  CantRead,
+  chapterLevel,
+  isNumber,
+  isShouted,
+  isSign,
+  mostLetters,
+  readMark,
+  tidy,
+  type Block,
+  type Read,
+} from './shape.ts';
 
 /*
  * A PDF says where letters stand, not what they are. Lines, paragraphs, lists, headings and tables are
@@ -47,8 +58,10 @@ function toLines(items: Item[], page: number): Line[] {
     const size = Math.abs(d) || Math.abs(a);
     if (str.trim() === '') continue;
     const gap: number = now ? x - now.right : 0;
+    // The sign of a list stands far from its words, and is no cell of a table.
+    const far = now && isSign(tidy(now.text)) ? 5 : 0.9;
     // Small letters above or below the line, such as 1st, belong to it.
-    if (now && Math.abs(y - now.y) < now.size * 0.6 && gap > -now.size && gap < now.size * 0.9) {
+    if (now && Math.abs(y - now.y) < now.size * 0.6 && gap > -now.size && gap < now.size * far) {
       now.text += (gap > now.size * 0.12 && !/\s$/.test(now.text) ? ' ' : '') + str;
       now.right = Math.max(now.right, x + width);
       if (str.trim().length > 2) now.size = Math.max(now.size, size);
@@ -57,7 +70,36 @@ function toLines(items: Item[], page: number): Line[] {
       lines.push(now);
     }
   }
-  return lines.map((line) => ({ ...line, text: tidy(line.text) })).filter((line) => line.text);
+  return withoutStretching(lines)
+    .map((line) => ({ ...line, text: tidy(line.text) }))
+    .filter((line) => line.text);
+}
+
+/**
+ * Text that fills its lines to both sides has wide gaps between its words, but all are the same. The
+ * gaps between the cells of a table differ, because their words do.
+ */
+function withoutStretching(lines: Line[]): Line[] {
+  const made: Line[] = [];
+  for (let from = 0; from < lines.length;) {
+    const first = lines[from]!;
+    const gaps: number[] = [];
+    let to = from + 1;
+    for (; to < lines.length; to += 1) {
+      const [before, line] = [lines[to - 1]!, lines[to]!];
+      const gap = line.x - before.right;
+      const { size } = first;
+      if (Math.abs(line.y - first.y) > size * 0.2 || Math.abs(line.size - size) > 0.6) break;
+      if (gap < 0 || gap > size * 3) break;
+      if (Math.max(gap, ...gaps) - Math.min(gap, ...gaps) > size * 0.35) break;
+      gaps.push(gap);
+    }
+    if (gaps.length < 3) to = from + 1;
+    const all = lines.slice(from, to);
+    made.push({ ...first, text: all.map(({ text }) => text).join(' '), right: all.at(-1)!.right });
+    from = to;
+  }
+  return made;
 }
 
 /** What stands in the same place at the top or bottom of most pages, such as "Page 3 of 14". */
@@ -92,7 +134,7 @@ const bottomOf = ({ lines }: Cell) => Math.min(...lines.map((line) => line.y));
  * Lines that follow each other become paragraphs. When the next one stands to the right, at the height
  * of what came before, it is another cell of a row: files write one cell after the other.
  */
-function toGroups(lines: Line[], pitch: number, edge: number): Group[] {
+function toGroups(lines: Line[], pitchOf: (line: Line) => number, edge: number): Group[] {
   const groups: Group[] = [];
   let before: Line | null = null;
   for (const line of lines) {
@@ -109,6 +151,7 @@ function toGroups(lines: Line[], pitch: number, edge: number): Group[] {
         line.y <= tops + line.size * 2.5 &&
         line.y >= bottoms - line.size * 0.6;
       const down = before.y - line.y;
+      const pitch = pitchOf(before);
       // A cell can be written before the one beside it that has more lines.
       const goesOn =
         down > 0 &&
@@ -142,6 +185,9 @@ function startsAnother(cell: Cell, before: Line, line: Line, edge: number) {
     return true;
   }
   const first = cell.lines[0]!;
+  // In a cell of a table, lines are often centred.
+  const middle = (one: Line) => (one.x + one.right) / 2;
+  if (edge === Infinity && Math.abs(middle(line) - middle(first)) < line.size * 0.6) return false;
   // It stands further left than an item goes on, or further right than a paragraph does.
   if (line.x < first.x - line.size * 0.8) return true;
   if (cell.lines.length > 1 && Math.abs(line.x - before.x) > line.size * 0.8) return true;
@@ -211,17 +257,26 @@ export function toBlocks(pages: Line[][]): Block[] {
   const all = pages.flat();
   const size = usual(all, (line) => line.size);
   const body = all.filter((line) => Math.abs(line.size - size) < 0.6);
-  const steps = body.flatMap((line, index) => {
-    const down = (body[index - 1]?.y ?? 0) - line.y;
-    return index > 0 && down > size * 0.9 && down < size * 2.2 ? [down / size] : [];
-  });
-  // The usual step from one line to the next. The smaller ones are inside paragraphs.
-  const pitch = steps.sort((a, b) => a - b)[Math.floor(steps.length * 0.3)] ?? 1.3;
   const margin = leftOf(body);
   const rights = body.map((line) => line.right).sort((a, b) => a - b);
   const edge = rights[Math.floor(rights.length * 0.95)] ?? Infinity;
 
-  const groups = pages.flatMap((lines) => toGroups(lines, pitch, edge));
+  // The usual step from one line to the next. The smaller ones are inside paragraphs. Text often has
+  // more room between its lines than a table, and only text has lines from side to side.
+  const isWide = (line: Line) => line.right - line.x > (edge - margin) * 0.6;
+  const stepAfter = (wanted: (line: Line) => boolean) => {
+    const steps = body.flatMap((line, index) => {
+      const before = body[index - 1];
+      const down = before && wanted(before) ? before.y - line.y : 0;
+      return down > size * 0.9 && down < size * 2.2 ? [down / size] : [];
+    });
+    return steps.length < 5 ? null : steps.sort((a, b) => a - b)[Math.floor(steps.length * 0.3)]!;
+  };
+  const any = stepAfter(() => true) ?? 1.3;
+  const [wide, narrow] = [stepAfter(isWide) ?? any, stepAfter((line) => !isWide(line)) ?? any];
+  const pitchOf = (line: Line) => (isWide(line) ? wide : narrow);
+
+  const groups = pages.flatMap((lines) => toGroups(lines, pitchOf, edge));
   const sizes = [
     ...new Set(
       groups.flatMap(({ cells }) =>
@@ -239,6 +294,21 @@ export function toBlocks(pages: Line[][]): Block[] {
     const { page } = first;
     // Columns of a page, not of a table.
     const isRow = cells.length > 1 && cells.every((cell) => cell.lines.length <= 12);
+    // "IV." and, at some distance, "SCOPE OF WORK".
+    const chapterOf = cells.length === 2 ? chapterLevel(join(cells[0]!.lines)) : null;
+    if (chapterOf !== null && isShouted(join(cells[1]!.lines))) {
+      const text = cells.map((cell) => join(cell.lines)).join(' ');
+      blocks.push({ kind: 'heading', level: sizes.length + chapterOf, text, page });
+      columns = 0;
+      continue;
+    }
+    // A numbered list, with the numbers apart. In a table there would be more beside it.
+    if (cells.length === 2 && isNumber(join(cells[0]!.lines))) {
+      const depth = Math.max(0, Math.round((first.x - margin) / (size * 1.6)) - 1);
+      blocks.push({ kind: 'item', depth, text: join(cells[1]!.lines), page });
+      columns = 0;
+      continue;
+    }
     if (isRow) {
       blocks.push({
         kind: 'row',
@@ -262,6 +332,11 @@ export function toBlocks(pages: Line[][]): Block[] {
           text,
           page,
         });
+        continue;
+      }
+      if (isShouted(text)) {
+        const number = chapterLevel(text.split(' ', 1)[0]!);
+        blocks.push({ kind: 'heading', level: sizes.length + (number ?? 1), text, page });
         continue;
       }
       // "4.2 Reminders" is a heading, and so is "4. Reminders" when no 5. follows it.
