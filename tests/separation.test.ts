@@ -88,19 +88,20 @@ beforeAll(async () => {
         world.projectId,
       ],
     );
+    // Not expired, or the clean-up that another test runs at the same time would take them.
     await asOwner(
       `with settings as (insert into ai_settings (workspace_id) values ($1)),
        request as (
          insert into ai_requests (workspace_id, user_id, job, model, cost, result)
          values ($1, $2, 'write', 'a/model', 0.0001, 'done'))
        insert into ai_answers (workspace_id, fingerprint, job, answer, expires_at)
-       values ($1, 'abc', 'write', '{}', now())`,
+       values ($1, 'abc', 'write', '{}', now() + interval '1 hour')`,
       [world.workspaceId, world.admin.id],
     );
     const token = await newAccessToken(world.manager, world);
     await asOwner(
       `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
-       values ($1, $2, 'one', '{}', now())`,
+       values ($1, $2, 'one', '{}', now() + interval '1 hour')`,
       [world.workspaceId, token.id],
     );
   }

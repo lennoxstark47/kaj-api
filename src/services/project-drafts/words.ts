@@ -43,16 +43,36 @@ const months =
 const short = 'jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec';
 const date = new RegExp(
   `(\\d{4})-(\\d{2})-(\\d{2})|(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${months}|${short})\\.?,? (\\d{4})|(${months}|${short})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})`,
-  'iu',
+  'giu',
 );
 const due = w(
   'deadline|due|go(?:es)?[- ]live|live|launch(?:es|ed)?|ready|deliver(?:y|ed)?|target date|no later than|in (?:daily )?use|finished|released?|up and running|opens?|start(?:s|ed)? using',
 );
 
-/** The date a sentence gives for the project to be ready, such as 2027-03-01. */
+/** Until when somebody can bid or ask, which is over before the work begins. */
+const forBids = w(
+  'submissions?|submit(?:s|ted|ting|tals?)?|addend(?:a|um)|bids?|bidders?|bidding|tenders?|proposals?|quotations?|rf[pqts]|queries|clarifications?|expressions? of interest',
+);
+
+/**
+ * The date a sentence gives for the project to be ready, such as 2027-03-01. Of several, the last one
+ * that has such a word before it in its part: "award 1 June 2026; launch 2 March 2027".
+ */
 export function deadlineIn(text: string): string | null {
-  const found = date.exec(text);
-  if (!found || !due.test(text)) return null;
+  if (forBids.test(text)) return null;
+  const found = text
+    .split(';')
+    .filter((part) => due.test(part))
+    .flatMap((part) => {
+      const all = [...part.matchAll(date)];
+      if (all.length < 2) return all;
+      return all.filter((one, at) => {
+        const before = all[at - 1];
+        return due.test(part.slice(before ? before.index + before[0].length : 0, one.index));
+      });
+    })
+    .at(-1);
+  if (!found) return null;
   const [, y, m, d, day1, month1, year1, month2, day2, year2] = found;
   const number = (name: string) =>
     months.split('|').findIndex((month) => month.startsWith(name.slice(0, 3).toLowerCase())) + 1;

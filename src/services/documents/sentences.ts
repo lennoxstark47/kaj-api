@@ -1,7 +1,7 @@
 import { sentencesOf, tidy } from '../ai/text.js';
 import { canRead } from '../ticket-check/patterns.js';
 import type { Document } from './reading.js';
-import { place, saysLater, type Placed } from './sections.js';
+import { demands, isTender, place, saysLater, type Placed } from './sections.js';
 
 /*
  * Which sentences of a document ask for something. Only those are sent to a model. People write "the
@@ -77,6 +77,11 @@ const aboutWork = w(
 );
 const aboutPeople = w(
   'names?|roles?|contacts?|versions?|dates?|author|words?|meanings?|terms?|definitions?|phone|e-?mail|organi[sz]ation|address|opened',
+);
+
+/** In a tender, what the companies that bid have to do. */
+const ofBids = w(
+  '(?:pre-?)?bids?|bidders?|bidding|offerors?|proposers?|solicitation|procurement|rf[pqts]|proposals?|tenders?|quotations?|envelopes?|work order|contract(?:s|ors?)?|invoices? (?:shall|must|will) be (?:raised|submitted)',
 );
 
 /** Words for whoever reads the document with a machine. They ask for no work, so they are never sent. */
@@ -162,7 +167,7 @@ export type Found = {
 };
 
 /** What one document asks for, in its order. */
-export function findAsked(document: Pick<Document, 'blocks'>, index: number): Found {
+export function findAsked(document: Pick<Document, 'blocks'>, at: number): Found {
   const placed = place(document.blocks);
   const all = document.blocks.reduce(
     (sum, block) => sum + (block.kind === 'row' ? block.cells.join(' ').length : block.text.length),
@@ -178,17 +183,27 @@ export function findAsked(document: Pick<Document, 'blocks'>, index: number): Fo
       section === 'later' && block.kind !== 'text' ? [under] : [],
     ),
   );
+  const inTender = isTender(document.blocks);
   const seen: Weighed[] = [];
-  for (const here of placed) {
+  /** The heading over "The system shall include:", for the list or the table right after it. */
+  let introduced: string | null | undefined;
+  const intros = new Set<Weighed>();
+  for (const [index, here] of placed.entries()) {
     const { block, section, under, chapter, head } = here;
+    if (block.kind === 'text') introduced = undefined;
+    // A line of a list can be as short as "Room booking" there.
+    const demanded =
+      block.kind !== 'text' &&
+      section === 'work' &&
+      (introduced === under || demands.test(`${chapter ?? ''}\n${under ?? ''}`));
     // The first row of a table only names its columns.
     if (block.kind === 'row' && block.cells === head) continue;
     const texts =
       block.kind === 'row' ? [rowText(block.cells, head)] : splitSentences(tidy(block.text));
-    for (const [at, text] of texts.entries()) {
+    for (const [number, text] of texts.entries()) {
       if (!/\p{L}{2}/u.test(text) || forMachines.test(text)) continue;
       const base = {
-        document: index,
+        document: at,
         page: block.page,
         under,
         chapter,
@@ -197,20 +212,34 @@ export function findAsked(document: Pick<Document, 'blocks'>, index: number): Fo
       };
       const words = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
       // In a section about later, its list is what is kept. Around it there are only reasons.
-      if (section === 'later' || saysLater(text)) {
+      if (section === 'later' || (section !== 'about' && saysLater(text))) {
         const counts =
           section === 'later' ? block.kind !== 'text' || !listed.has(under) : words >= 5;
-        if (counts && (section !== 'later' || at === 0)) {
+        if (counts && (section !== 'later' || number === 0)) {
           seen.push({ ...base, later: true, points: enough });
         }
         continue;
       }
       if (words < 2) continue;
-      const points = english ? weigh(text, here, at === 0) : section === 'about' ? 0 : enough;
-      seen.push({ ...base, later: false, points });
+      let points = english ? weigh(text, here, number === 0) : section === 'about' ? 0 : enough;
+      if (english && demanded && number === 0) points += 2;
+      if (english && inTender) {
+        // Rules for whoever bids are written as strictly as those for the software.
+        if (count(ofBids, text) > 0) points -= 4;
+        if (section === 'about') points -= 4;
+      }
+      const one = { ...base, later: false, points };
+      seen.push(one);
+      const next = placed[index + 1];
+      if (/:$/.test(text) && next && next.block.kind !== 'text' && next.under === under) {
+        // It says what the list is about, and is no work of its own.
+        intros.add(one);
+        if (count(asks, text) > 0) introduced = under;
+      }
     }
   }
-  const kept = new Set(seen.filter(({ points }) => points >= enough));
+  // All that is likely is sent, or it would vanish: only what is sent can be shown as left out.
+  const kept = new Set(seen.filter(({ points }) => points >= close));
   const most = Math.max(all * partSent, alwaysSent);
   let sum = [...kept].reduce((total, { letters }) => total + letters, 0);
   for (const one of [...seen].sort((a, b) => b.points - a.points)) {
@@ -222,11 +251,11 @@ export function findAsked(document: Pick<Document, 'blocks'>, index: number): Fo
   return {
     asked: seen
       .filter((one) => kept.has(one))
-      .map(({ points, letters: _letters, ...one }) => ({
-        ...one,
-        sure: points >= enough,
-        likely: points >= close,
-      })),
+      .map((one) => {
+        const { points, letters: _letters, ...rest } = one;
+        const isIntro = intros.has(one);
+        return { ...rest, sure: points >= enough && !isIntro, likely: points >= close && !isIntro };
+      }),
     english,
     letters: { all, kept: sum },
   };

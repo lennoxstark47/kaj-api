@@ -49,6 +49,24 @@ export const tidy = (text: string) =>
 /** A sign or a number that begins an item of a list, and what follows it. */
 const mark =
   /^(?:([•‣▪■◦○●∙·➢➤✓✔❖\uf000-\uf0ff]|[-–—*+o](?=\s))\s*|(\(?(?:\d{1,3}|[a-z]|[ivx]{1,4})[.)])\s+)(?=\S)/u;
+/** A sign that stands alone, because its file wrote the words after it by themselves. */
+export const isSign = (text: string) => /^(?:[•‣▪■◦○●∙·➢➤✓✔❖\uf000-\uf0ff]|[-–—*+o])$/u.test(text);
+/** The same with a number: "4." or "b)". */
+export const isNumber = (text: string) => /^\(?(?:\d{1,3}|[a-z]|[ivx]{1,4})[.)]$/u.test(text);
+/** "SCOPE OF WORK" is a heading, whatever its size. A short word can be a name, such as "WHO". */
+export const isShouted = (text: string) =>
+  text.length <= 90 &&
+  !/[.!?;,]$/.test(text) &&
+  /\p{Lu}{4}/u.test(text) &&
+  !/\p{Ll}/u.test(text) &&
+  (text.match(/\p{Lu}/gu)?.length ?? 0) >= 6;
+/** "IV.", "4.2" or "A.", when it stands alone before a heading. Letters are below numbers. */
+export function chapterLevel(text: string) {
+  if (/^(?:\p{L}+ )?[IVX]{1,5}[.):]?$/u.test(text)) return 1;
+  const parts = /^(?:\p{L}+ )?(\d{1,2}(?:\.\d{1,2})*)[.):]?$/u.exec(text)?.[1];
+  if (parts) return parts.split('.').length;
+  return /^\(?[A-Z][.):]$/.test(text) ? 2 : null;
+}
 export function readMark(text: string) {
   const found = mark.exec(text);
   return found && { rest: text.slice(found[0].length), number: found[2] ?? null };

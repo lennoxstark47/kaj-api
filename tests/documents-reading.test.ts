@@ -186,6 +186,81 @@ describe('reading files', () => {
   });
 });
 
+/* What real tenders look like inside, found with public ones. The words here are invented. */
+describe('how programs write a PDF', () => {
+  /** Words beside each other, as far apart as given. A letter is about 5.5 wide here. */
+  const spread = (y: number, words: string[], xs: number[]) =>
+    words.map((text, index) => ({ text, x: xs[index]!, y }));
+  const body = Array.from({ length: 6 }, (_, n) => ({
+    text: `Members of the club can book a boat for a morning or for a whole day, line ${n}.`,
+    x: 72,
+    y: 300 - n * 40,
+  }));
+  const blocksOf = async (words: { text: string; x: number; y: number; size?: number }[]) =>
+    shown((await readDocument('Tender.pdf', makePdf([[...words, ...body]]))).blocks);
+
+  it('keeps the sign of a list, or its number, with the words that stand apart from it', async () => {
+    const blocks = await blocksOf([
+      ...spread(700, ['\u0095', 'Boat reservations'], [72, 100]),
+      ...spread(684, ['\u0095', 'Weather warnings'], [72, 100]),
+      ...spread(650, ['1.', 'Members sign in'], [72, 100]),
+      ...spread(634, ['2.', 'Members pay a deposit'], [72, 100]),
+    ]);
+    expect(blocks.slice(0, 4)).toEqual([
+      'item0 p1: Boat reservations',
+      'item0 p1: Weather warnings',
+      'item0 p1: Members sign in',
+      'item0 p1: Members pay a deposit',
+    ]);
+  });
+
+  it('still reads a table with numbers in front as a table', async () => {
+    const blocks = await blocksOf([
+      ...spread(700, ['1', 'Rowing boat', '20 euros'], [72, 120, 300]),
+      ...spread(680, ['2', 'Sailing boat', '45 euros'], [72, 120, 300]),
+    ]);
+    expect(blocks.slice(0, 2)).toEqual([
+      'row p1: 1 | Rowing boat | 20 euros',
+      'row p1: 2 | Sailing boat | 45 euros',
+    ]);
+  });
+
+  it('reads a line that was stretched to both sides as one line', async () => {
+    const words = ['Every', 'member', 'should', 'see', 'the', 'weather'];
+    const widths = [28.7, 41.5, 34.8, 18.3, 15.3, 40.9];
+    let x = 72;
+    const xs = widths.map((width) => {
+      const at = x;
+      x += width + 14;
+      return at;
+    });
+    const [first] = await blocksOf(spread(700, words, xs));
+    expect(first).toBe('text p1: Every member should see the weather');
+  });
+
+  it('puts centred lines of a cell together', async () => {
+    const blocks = await blocksOf([
+      ...spread(693, ['4', 'Permit for a guest'], [72, 120]),
+      { text: 'boat', x: 153, y: 680 },
+      ...spread(686, ['Harbour office'], [300]),
+    ]);
+    expect(blocks[0]).toBe('row p1: 4 | Permit for a guest boat | Harbour office');
+  });
+
+  it('knows headings in capitals, also with their number apart', async () => {
+    const blocks = await blocksOf([
+      ...spread(720, ['IV.', 'SCOPE OF WORK'], [72, 108]),
+      { text: 'B. RULES FOR BIDDERS', x: 72, y: 690 },
+      { text: 'NOTE', x: 72, y: 660 },
+    ]);
+    expect(blocks.slice(0, 3)).toEqual([
+      'heading1 p1: IV. SCOPE OF WORK',
+      'heading2 p1: B. RULES FOR BIDDERS',
+      'text p1: NOTE',
+    ]);
+  });
+});
+
 describe('files that can’t be read', () => {
   const words = [[{ text: 'Patients must be able to book a visit online', x: 60, y: 700 }]];
 

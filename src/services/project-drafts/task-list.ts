@@ -1,5 +1,5 @@
 import type { Document } from '../documents/reading.js';
-import { place, type Placed } from '../documents/sections.js';
+import { isTender, place, type Placed } from '../documents/sections.js';
 import type { Source } from '../documents/sentences.js';
 import { epicName, titleFrom, typeOf, type Raw } from './tickets.js';
 
@@ -75,6 +75,8 @@ function isTask({ block, head }: Placed) {
 
 /** The tickets of a document that is a list of tasks, or null when it isn't one. */
 export function readTaskList(document: Document, index: number): Raw[] | null {
+  // It can be made of lists, but of what a company has to offer.
+  if (isTender(document.blocks)) return null;
   const placed = place(document.blocks).filter(({ section }) => section !== 'about');
   const isHead = ({ block, head }: Placed) => block.kind === 'row' && block.cells === head;
   const listed = placed.filter(
