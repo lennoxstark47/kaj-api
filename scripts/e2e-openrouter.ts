@@ -44,7 +44,7 @@ function draft(job: string, content: string) {
     });
   }
   const { statements, pairs } = JSON.parse(content) as Statements;
-  const cancels = (n: number) => /cancel/i.test(statements.find((one) => one.n === n)!.text);
+  const cancels = (n: number) => /can cancel/i.test(statements.find((one) => one.n === n)!.text);
   const found = pairs.find(({ a, b }) => cancels(a) && cancels(b));
   const question = 'How late can a patient cancel?';
   return JSON.stringify({ conflicts: found ? [{ ...found, question }] : [] });

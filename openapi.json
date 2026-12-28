@@ -4763,6 +4763,7 @@
                                       "later",
                                       "done",
                                       "no_work",
+                                      "not_sure",
                                       "too_many"
                                     ]
                                   }
@@ -4865,6 +4866,65 @@
                                 "additionalProperties": false
                               }
                             },
+                            "deadline": {
+                              "default": null,
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "day": {
+                                      "type": "string"
+                                    },
+                                    "source": {
+                                      "type": "object",
+                                      "properties": {
+                                        "document": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "page": {
+                                          "anyOf": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "under": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "document",
+                                        "page",
+                                        "under",
+                                        "text"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": [
+                                    "day",
+                                    "source"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "workflow": {
                               "type": "array",
                               "items": {
@@ -4934,6 +4994,7 @@
                             "tickets",
                             "leftOut",
                             "questions",
+                            "deadline",
                             "workflow"
                           ],
                           "additionalProperties": false
@@ -5471,6 +5532,7 @@
                                       "later",
                                       "done",
                                       "no_work",
+                                      "not_sure",
                                       "too_many"
                                     ]
                                   }
@@ -5573,6 +5635,65 @@
                                 "additionalProperties": false
                               }
                             },
+                            "deadline": {
+                              "default": null,
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "day": {
+                                      "type": "string"
+                                    },
+                                    "source": {
+                                      "type": "object",
+                                      "properties": {
+                                        "document": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "page": {
+                                          "anyOf": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "under": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "document",
+                                        "page",
+                                        "under",
+                                        "text"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": [
+                                    "day",
+                                    "source"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "workflow": {
                               "type": "array",
                               "items": {
@@ -5642,6 +5763,7 @@
                             "tickets",
                             "leftOut",
                             "questions",
+                            "deadline",
                             "workflow"
                           ],
                           "additionalProperties": false

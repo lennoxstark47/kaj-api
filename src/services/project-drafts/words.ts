@@ -6,7 +6,9 @@ import type { Drafted } from './tickets.js';
 
 const w = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, 'iu');
 
-const work = w('tickets?|tasks?|issues?|cards?|work|user stor(?:y|ies)');
+const work = w(
+  'tickets?|tasks?|issues?|cards?|work|features?|stor(?:y|ies)|nothing (?:is|counts as|gets) (?:done|finished|closed|complete)',
+);
 const finish = w('done|finish(?:es|ed)?|clos(?:e|es|ed|ing)|complet(?:e|es|ed)|sign(?:s|ed)? off');
 const only = w("only|never|nobody (?:else|but)|may not|must not|not allowed|can(?:not|[’']t)");
 const manager = w('(?:project |product |clinic |team )?(?:managers?|leads?|owners?)|pm');

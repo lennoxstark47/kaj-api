@@ -1244,7 +1244,9 @@ export const draftedProject = z.object({
     z.object({ id: z.string(), name: z.string(), startsOn: z.string(), endsOn: z.string() }),
   ),
   tickets: z.array(draftTicket),
-  leftOut: z.array(draftTicket.extend({ why: z.enum(['later', 'done', 'no_work', 'too_many']) })),
+  leftOut: z.array(
+    draftTicket.extend({ why: z.enum(['later', 'done', 'no_work', 'not_sure', 'too_many']) }),
+  ),
   questions: z.array(
     z.object({
       id: z.string(),
@@ -1256,6 +1258,8 @@ export const draftedProject = z.object({
       tickets: z.array(z.string()),
     }),
   ),
+  /** The day the documents give for it to be ready. Drafts from before KDEV-78 don't have it. */
+  deadline: z.object({ day: z.string(), source: draftSource }).nullable().default(null),
   workflow: z.array(
     z.object({
       id: z.enum(['managers_finish', 'review_first', 'subtasks_first']),

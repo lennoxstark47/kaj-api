@@ -24,7 +24,7 @@ import { can, requirePermission } from '../permissions.js';
 import { createProjectIn, keyTaken, sayKeyTaken } from '../projects.js';
 import { limits } from '../rate-limit.js';
 import { createIn as createSprintIn } from '../sprints.js';
-import { composeDraft, type Ask, type Progress } from './compose.js';
+import { composeDraft, dayInWords, type Ask, type Progress } from './compose.js';
 import { descriptionOf } from './describe.js';
 import type { Drafted } from './tickets.js';
 import { saveWorkflowParts } from './workflow-parts.js';
@@ -341,9 +341,15 @@ export async function createFromDraft(
     }
     const used = draft.sprints.filter(({ id }) => kept.some((one) => one.sprint === id));
     // An answer about the whole project, such as when it must be ready, has no issue to stand in.
-    const goal = draft.questions
+    const answered = draft.questions
       .filter((one) => one.tickets.length === 0 && answers[one.id])
-      .map((one) => `${one.question} ${answers[one.id]}`)
+      .map((one) => `${one.question} ${answers[one.id]}`);
+    // The same for the day in the documents, unless an answer is about it.
+    const day = draft.deadline?.day;
+    const goal = [
+      ...(day && answered.length === 0 ? [`To be ready by ${dayInWords(day)}.`] : []),
+      ...answered,
+    ]
       .join('\n')
       .slice(0, 500);
     const sprintIds = new Map<string, string>();
