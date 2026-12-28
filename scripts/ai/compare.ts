@@ -202,7 +202,8 @@ const work: Record<JobName, ((model: string) => Promise<Outcome>)[]> = {
       const { kept, raw, ...rest } = await ask(model, prepareTickets(part, epicNames));
       const mine = key.requirements.filter(({ text }) => part.some((one) => says(one.text, text)));
       const missed = mine.filter(
-        ({ text }) => !kept?.some((one) => one.sources.some((from) => says(from.text, text))),
+        ({ text }) =>
+          !kept?.tickets.some((one) => one.sources.some((from) => says(from.text, text))),
       );
       return {
         job: 'draft-tickets',
@@ -212,7 +213,7 @@ const work: Record<JobName, ((model: string) => Promise<Outcome>)[]> = {
           : missed.length > mine.length * 0.1
             ? `no ticket: ${missed.map(({ summary }) => summary).join('; ')}`
             : null,
-        answer: kept?.map(({ title }) => title).join('; ') ?? `Unusable: ${raw}`,
+        answer: kept?.tickets.map(({ title }) => title).join('; ') ?? `Unusable: ${raw}`,
         ...rest,
       };
     }),

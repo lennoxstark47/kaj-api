@@ -24,8 +24,17 @@ export type Asked = Source & {
   later: boolean;
   /** It asks for something. The others only may, and are there so that nothing is missed. */
   sure: boolean;
-  /** Close enough to it that the person is told when nothing is made of it. */
+  /** Close enough to it that it is compared with the others when nothing is made of it. */
   likely: boolean;
+  /** The person sees it when nothing is made of it. Of the others, only where they stand. */
+  told: boolean;
+  /**
+   * What a line of a list or a row of a table is about, such as "Room booking". Each of them asks for
+   * something of its own. Null for a whole sentence, which can also belong to another one.
+   */
+  line: string | null;
+  /** "The system shall include:", which only says what the list below it is about. */
+  intro: boolean;
 };
 
 const w = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, 'giu');
@@ -120,7 +129,7 @@ export function weigh(
     if (block.cells.filter((cell) => /^[\d.,%\s/-]+$/.test(cell)).length * 2 >= block.cells.length)
       points -= 5;
   }
-  if (section === 'around') points -= 3;
+  if (section === 'around' || section === 'terms') points -= 3;
   if (section === 'about') points -= 5;
   return points;
 }
@@ -138,7 +147,14 @@ export function splitSentences(text: string) {
   return found;
 }
 
-type Weighed = Omit<Asked, 'sure' | 'likely'> & { points: number; letters: number };
+type Weighed = Omit<Asked, 'sure' | 'likely' | 'intro'> & { points: number; letters: number };
+
+/** The first cell with a word in it names a row. */
+const nameOf = (block: Placed['block'], text: string) => {
+  if (block.kind === 'text' || (block.kind === 'item' && /[.!?]$/.test(text))) return null;
+  const name = block.kind === 'row' ? block.cells.find((one) => /\p{L}{3}/u.test(one)) : text;
+  return tidy(name ?? text);
+};
 
 /** A row says what its columns are called, or "At once" means nothing. */
 const rowText = (cells: string[], head: string[] | null) =>
@@ -153,6 +169,8 @@ const enough = 4;
 /** Below it are mostly stories and greetings. Nobody would look through those. */
 const close = 3;
 const maybe = 0;
+/** Rows of numbers and lists of people are below it. */
+const story = -3;
 /** Of what is only maybe asked for, no more is sent than makes this part of the text. */
 const partSent = 0.45;
 /** That limit saves money, and there is nothing to save on a page or two. */
@@ -160,6 +178,8 @@ const alwaysSent = 5000;
 
 export type Found = {
   asked: Asked[];
+  /** Everything else that it says, which isn't sent. */
+  rest: Asked[];
   /** Whether the patterns could read it. Otherwise everything is in asked. */
   english: boolean;
   /** Letters of the whole text, and of what is kept. */
@@ -188,6 +208,7 @@ export function findAsked(document: Pick<Document, 'blocks'>, at: number): Found
   /** The heading over "The system shall include:", for the list or the table right after it. */
   let introduced: string | null | undefined;
   const intros = new Set<Weighed>();
+  const withheld = new Set<Weighed>();
   for (const [index, here] of placed.entries()) {
     const { block, section, under, chapter, head } = here;
     if (block.kind === 'text') introduced = undefined;
@@ -201,7 +222,7 @@ export function findAsked(document: Pick<Document, 'blocks'>, at: number): Found
     const texts =
       block.kind === 'row' ? [rowText(block.cells, head)] : splitSentences(tidy(block.text));
     for (const [number, text] of texts.entries()) {
-      if (!/\p{L}{2}/u.test(text) || forMachines.test(text)) continue;
+      if (!/\p{L}{2}/u.test(text)) continue;
       const base = {
         document: at,
         page: block.page,
@@ -209,18 +230,29 @@ export function findAsked(document: Pick<Document, 'blocks'>, at: number): Found
         chapter,
         text,
         letters: text.length,
+        line: number === 0 ? nameOf(block, text) : null,
+        told: false,
       };
+      const ignored = () => seen.push({ ...base, later: false, points: -Infinity });
+      if (forMachines.test(text)) {
+        ignored();
+        continue;
+      }
       const words = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
       // In a section about later, its list is what is kept. Around it there are only reasons.
       if (section === 'later' || (section !== 'about' && saysLater(text))) {
         const counts =
           section === 'later' ? block.kind !== 'text' || !listed.has(under) : words >= 5;
         if (counts && (section !== 'later' || number === 0)) {
-          seen.push({ ...base, later: true, points: enough });
-        }
+          seen.push({ ...base, later: true, points: enough, told: true });
+        } else ignored();
         continue;
       }
-      if (words < 2) continue;
+      // One word is a feature only in a list of them, such as "Search".
+      if (words < 2 && !demanded) {
+        ignored();
+        continue;
+      }
       let points = english ? weigh(text, here, number === 0) : section === 'about' ? 0 : enough;
       if (english && demanded && number === 0) points += 2;
       if (english && inTender) {
@@ -228,8 +260,19 @@ export function findAsked(document: Pick<Document, 'blocks'>, at: number): Found
         if (count(ofBids, text) > 0) points -= 4;
         if (section === 'about') points -= 4;
       }
-      const one = { ...base, later: false, points };
+      // What follows in the same line belongs to it: "Locks can be added. Helmets are free."
+      if (block.kind === 'item' && section === 'work' && number > 0) {
+        points = Math.max(points, maybe);
+      }
+      // A line of a list was written down for a reason, however little it says.
+      const written =
+        block.kind !== 'text' &&
+        (section === 'work' || section === 'terms') &&
+        points > story &&
+        count(past, text) === 0;
+      const one = { ...base, later: false, points, told: points >= close || written };
       seen.push(one);
+      if (section === 'terms') withheld.add(one);
       const next = placed[index + 1];
       if (/:$/.test(text) && next && next.block.kind !== 'text' && next.under === under) {
         // It says what the list is about, and is no work of its own.
@@ -239,23 +282,29 @@ export function findAsked(document: Pick<Document, 'blocks'>, at: number): Found
     }
   }
   // All that is likely is sent, or it would vanish: only what is sent can be shown as left out.
-  const kept = new Set(seen.filter(({ points }) => points >= close));
+  const kept = new Set(seen.filter((one) => one.points >= close && !withheld.has(one)));
   const most = Math.max(all * partSent, alwaysSent);
   let sum = [...kept].reduce((total, { letters }) => total + letters, 0);
   for (const one of [...seen].sort((a, b) => b.points - a.points)) {
-    if (kept.has(one) || one.points < maybe) continue;
+    if (kept.has(one) || withheld.has(one) || one.points < maybe) continue;
     if (sum + one.letters > most) break;
     kept.add(one);
     sum += one.letters;
   }
+  const finish = (one: Weighed): Asked => {
+    const { points, letters: _letters, ...rest } = one;
+    const isIntro = intros.has(one);
+    return {
+      ...rest,
+      sure: points >= enough && !isIntro,
+      likely: points >= close && !isIntro,
+      told: rest.told && !isIntro,
+      intro: isIntro,
+    };
+  };
   return {
-    asked: seen
-      .filter((one) => kept.has(one))
-      .map((one) => {
-        const { points, letters: _letters, ...rest } = one;
-        const isIntro = intros.has(one);
-        return { ...rest, sure: points >= enough && !isIntro, likely: points >= close && !isIntro };
-      }),
+    asked: seen.filter((one) => kept.has(one)).map(finish),
+    rest: seen.filter((one) => !kept.has(one)).map(finish),
     english,
     letters: { all, kept: sum },
   };

@@ -87,8 +87,33 @@ export function deadlineIn(text: string): string | null {
     : null;
 }
 
+const units = '(?:days?|weeks?|months?|years?)';
+const amount = '(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|twelve)';
+const period = new RegExp(
+  `(?<!\\p{L})(?:within|in|after|no (?:later|more) than|at most|up to)\\s+(?:(?:a|the) (?:period|maximum) of\\s+)?${amount}(?:\\s*(?:-|–|to|or)\\s*${amount})?\\s+(?:calendar |working |business )?${units}(?!\\p{L})`,
+  'iu',
+);
+const whole = w(
+  'project|solution|apps?|applications?|systems?|platform|software|websites?|sites?|portal|implementation|development|go[- ]?live|launch|delivery|(?:all|the) work',
+);
+const ready = w(
+  'complet(?:e|es|ed|ion)|deliver(?:s|ed|y)?|finish(?:es|ed)?|ready|go(?:es)?[- ]?live|live|launch(?:es|ed)?|implement(?:ed|ation)?|deploy(?:ed|ment)?|in use',
+);
+const begin = new RegExp(
+  '(?<!\\p{L})(?:from|of|after|following|since)\\s+(?:\\p{L}+\\s+){0,5}(?:orders?|award|contract|agreement|signing|signature|start|kick-?off|commencement|approval)(?!\\p{L})',
+  'iu',
+);
+/** Whether it says how long the whole project may take: "within 3 months from the work order". */
+export const saysHowLong = (text: string) =>
+  !forBids.test(text) &&
+  period.test(text) &&
+  ready.test(text) &&
+  (/(?<!\p{L})project(?!\p{L})/iu.test(text) || (whole.test(text) && begin.test(text)));
+
 export type Told = {
   workflow: Drafted['workflow'];
+  /** How long it may take, when no day is given. */
+  howLong: Source | null;
   deadline: { day: string; source: Source } | null;
 };
 
@@ -97,7 +122,7 @@ export function readWords(
   documents: { placed: Placed[]; index: number }[],
   split: (text: string) => string[],
 ): Told {
-  const told: Told = { workflow: [], deadline: null };
+  const told: Told = { workflow: [], howLong: null, deadline: null };
   for (const { placed, index } of documents) {
     for (const { block, under, section } of placed) {
       const texts = block.kind === 'row' ? [block.cells.join(' ')] : split(block.text);
@@ -108,6 +133,7 @@ export function readWords(
         }
         const day = section === 'about' ? null : deadlineIn(text);
         if (day && !told.deadline) told.deadline = { day, source };
+        if (section !== 'about' && !told.howLong && saysHowLong(text)) told.howLong = source;
       }
     }
   }

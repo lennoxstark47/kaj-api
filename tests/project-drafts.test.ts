@@ -156,6 +156,27 @@ afterEach(() => {
   onDraftProblem(() => undefined);
 });
 
+describe('the list of drafts', () => {
+  it('counts what would be created now', async () => {
+    const world = await createWorld();
+    const { id, draft } = await draftFrom(world, {
+      'Tasks.md': `${backlog}\n# Later\n- Pay online`,
+    });
+    const issues = async () => {
+      const { body } = await world.member.get(paths(world)).expect(200);
+      return (body as { issues: number }[]).map((one) => one.issues);
+    };
+    expect(await issues()).toEqual([3]);
+    const choices = { unticked: [], added: [], dismissed: [], answers: {} };
+    const save = (some: object) =>
+      world.member.put(`${paths(world)}/${id}/choices`, { ...choices, ...some }).expect(204);
+    await save({ unticked: draft!.tickets.slice(0, 2).map((one) => one.id) });
+    expect(await issues()).toEqual([1]);
+    await save({ unticked: [draft!.tickets[0]!.id], added: [draft!.leftOut[0]!.id] });
+    expect(await issues()).toEqual([3]);
+  });
+});
+
 describe('choosing files', () => {
   it('reads each when it is chosen, and says how long it is', async () => {
     const world = await createWorld();

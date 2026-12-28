@@ -2,7 +2,9 @@ import { generateNKeysBetween } from 'fractional-indexing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import type { backlogSuggestions, suggestions } from '../src/contract/index.js';
-import { planPastTries } from '../src/services/github/past-tries.js';
+import { withWorkspace } from '../src/db/client.js';
+import { triesJob } from '../src/services/github/kinds.js';
+import { addJobOnce } from '../src/services/jobs.js';
 import {
   fakeGithub,
   newCommit,
@@ -314,7 +316,13 @@ describe('with pull requests', () => {
     await github.announcePull(installation, repository, pull);
     await runJobs(world);
     // Kaj first saw it with two commits, so it reads how the first one did in its hourly work.
-    await planPastTries();
+    // Planning is for every workspace, and would take what github-tries.test.ts counts at that moment.
+    await withWorkspace({ workspaceId: world.workspaceId, userId: null }, (tx) =>
+      addJobOnce(tx, world.workspaceId, triesJob, {
+        repository: repository.id,
+        number: pull.number,
+      }),
+    );
     await runJobs(world);
     await world.developer
       .post(`${world.base}/issues/${issue.key}/comments`, {
