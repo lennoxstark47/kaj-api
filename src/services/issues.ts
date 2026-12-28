@@ -22,6 +22,7 @@ import {
 import { record } from './activity.js';
 import type { Ctx } from './context.js';
 import { conflict, invalid } from './errors.js';
+import { attachTo } from './files/attachments.js';
 import { describeIssue, findIssue, readKey, type IssueRow } from './issue-views.js';
 import { requirePermission } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
@@ -314,6 +315,7 @@ export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: N
     action: 'issue.created',
     newValue: { type: input.type, title: input.title },
   });
+  await attachTo(tx, ctx, project, issue!.id, input.attachments ?? []);
   // One after the other, so their numbers and their order are those the person gave.
   for (const { title } of input.subtasks ?? []) {
     const parentKey = `${project.key}-${issue!.number}`;

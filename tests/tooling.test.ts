@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ESLint } from 'eslint';
 import { describe, expect, inject, it } from 'vitest';
@@ -40,6 +41,35 @@ describe('the lint rule', () => {
   ])('blocks the database outside services: %s', async (code) => {
     expect(await problems('src/http/app.ts', code)).toContain('no-restricted-imports');
     expect(await problems('src/services/auth.ts', code)).not.toContain('no-restricted-imports');
+  });
+});
+
+describe('the settings for attached files', () => {
+  const off = { S3_BUCKET: '', S3_REGION: '', S3_ACCESS_KEY_ID: '', S3_SECRET_ACCESS_KEY: '' };
+  const check = (env: Record<string, string>) =>
+    tsx(['src/cli.ts', 'files', 'check'], { ...off, ATTACHMENTS_DIR: '', ...env });
+
+  it('are checked by a command, and may be left out', async () => {
+    const [disk, none, half, both, front] = await Promise.all([
+      check({ ATTACHMENTS_DIR: join(inject('mailDir'), '..', 'checked') }),
+      check({}),
+      check({ S3_BUCKET: 'kaj-files', S3_ACCESS_KEY_ID: 'AKIAEXAMPLE' }),
+      check({
+        S3_BUCKET: 'kaj-files',
+        S3_REGION: 'eu-central-1',
+        S3_ACCESS_KEY_ID: 'AKIAEXAMPLE',
+        S3_SECRET_ACCESS_KEY: 'very-secret',
+        ATTACHMENTS_DIR: '/somewhere',
+      }),
+      check({ ATTACHMENTS_CDN_URL: 'https://cdn.example.com' }),
+    ]);
+    expect(disk).toMatchObject({ ok: true, out: expect.stringContaining('Attachments work') });
+    expect(none).toMatchObject({ ok: false, out: expect.stringContaining('attachments are off') });
+    expect(half.out).toContain('S3_REGION, S3_SECRET_ACCESS_KEY must be set too');
+    expect(both.out).toContain('both set');
+    expect(front.out).toContain('ATTACHMENTS_CDN_KEY_ID, ATTACHMENTS_CDN_PRIVATE_KEY must be set');
+    expect(front.out).toContain('needs S3_BUCKET');
+    expect(both.out).not.toContain('very-secret');
   });
 });
 

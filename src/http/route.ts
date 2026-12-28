@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { Permission } from '../services/permissions.js';
+import type { ReadableFile } from '../services/files/attachments.js';
 import type { Ctx, Session } from '../services/context.js';
 
 export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -25,6 +26,10 @@ type Shape<P extends Schema, Q extends Schema, B extends Schema, R extends Schem
   file?: true;
   /** Takes a file as it is, of this many bytes at most, with its name in the header x-kaj-file-name. */
   upload?: number;
+  /** With upload: one part of a file, whose name is known already. */
+  part?: true;
+  /** Answers with a file that someone attached, which can be of any kind. */
+  attachment?: true;
 };
 /** What a route with "file" answers. */
 export type File = { name: string; text: string };
@@ -39,7 +44,9 @@ export type Call<P extends Schema, Q extends Schema, B extends Schema> = {
   cookie: { token: string | undefined; set: (token: string) => void; clear: () => void };
 };
 
-type Answer<R extends Schema> = Promise<R extends z.ZodType ? z.input<R> : void | File>;
+type Answer<R extends Schema> = Promise<
+  R extends z.ZodType ? z.input<R> : void | File | ReadableFile
+>;
 
 export type Route = {
   method: Method;
@@ -54,6 +61,8 @@ export type Route = {
   status: number;
   file: boolean;
   upload: number | null;
+  part: boolean;
+  attachment: boolean;
   handler: (
     call: Call<z.ZodType, z.ZodType, z.ZodType>,
     who: { session: Session | null; ctx: Ctx | null },
@@ -76,9 +85,11 @@ function build(
     query: shape.query,
     body: shape.body,
     response: shape.response,
-    status: shape.status ?? (shape.response || shape.file ? 200 : 204),
+    status: shape.status ?? (shape.response || shape.file || shape.attachment ? 200 : 204),
     file: shape.file ?? false,
     upload: shape.upload ?? null,
+    part: shape.part ?? false,
+    attachment: shape.attachment ?? false,
     handler: handler as Route['handler'],
   };
 }

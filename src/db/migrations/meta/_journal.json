@@ -148,6 +148,20 @@
       "when": 1798399068126,
       "tag": "0020_project_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798468724698,
+      "tag": "0021_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798472997952,
+      "tag": "0022_attachment_uploads",
+      "breakpoints": true
     }
   ]
 }

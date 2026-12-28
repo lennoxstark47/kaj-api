@@ -44,6 +44,8 @@ const tablePrivileges: Record<string, string> = {
     'select, insert, update (enabled, key_encrypted, key_set_by, key_set_at, monthly_limit_cents, models, updated_at)',
   ai_requests: 'select, insert, update (model, tokens_in, tokens_out, cost, result, milliseconds)',
   ai_answers: 'select, insert, update (answer, expires_at)',
+  attachments:
+    'select, insert, update (issue_id, type, parts_received, upload, ready_at, removed_at, removed_by)',
   project_drafts: 'select, insert, update (state, problem, draft, choices), delete',
   github_deliveries: '', // only through functions
   github_new_installations: '', // only through functions

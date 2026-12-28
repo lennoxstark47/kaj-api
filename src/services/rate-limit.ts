@@ -75,6 +75,12 @@ export const limits = {
     60 * minute,
     'You have chosen 100 files in an hour. Try again later.',
   ),
+  /** Files added to issues, for each person. */
+  attachments: new RateLimit(
+    300,
+    60 * minute,
+    'You have added 300 files in an hour. Try again later.',
+  ),
   projectDrafts: new RateLimit(
     10,
     60 * minute,

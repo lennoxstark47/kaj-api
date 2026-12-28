@@ -1301,6 +1301,58 @@ export const githubNewInstallations = pgTable('github_new_installations', {
  * days old. The files are never here, and neither is their text: only the sentences that the draft
  * names as its sources.
  */
+/** Files that people added to issues. Their bytes are in S3 or on a disk, under the ids of the row. */
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    /** Empty while its issue is still being written. */
+    issueId: uuid('issue_id'),
+    addedBy: uuid('added_by').notNull(),
+    name: text('name').notNull(),
+    /** From its content, not from what the browser said. Empty until the first part is here. */
+    type: text('type'),
+    bytes: integer('bytes').notNull(),
+    /** Parts come in order. With the last one, the file is ready. */
+    partsReceived: integer('parts_received').notNull().default(0),
+    /** What the storage needs to put the parts together. Empty for a file in one part, and once it is ready. */
+    upload: jsonb('upload').$type<{ id: string; tags: string[] }>(),
+    readyAt: at('ready_at'),
+    removedAt: at('removed_at'),
+    removedBy: uuid('removed_by'),
+  },
+  (t) => [
+    index('attachments_issue').on(t.issueId, t.createdAt),
+    foreignKey({
+      name: 'attachments_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'attachments_issue_link',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    foreignKey({
+      name: 'attachments_person',
+      columns: [t.workspaceId, t.addedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'attachments_remover',
+      columns: [t.workspaceId, t.removedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('attachments_bytes', sql`bytes > 0`),
+    check('attachments_ready', sql`ready_at is null or type is not null`),
+    check('attachments_removed', sql`(removed_at is null) = (removed_by is null)`),
+  ],
+);
+
 export const projectDrafts = pgTable(
   'project_drafts',
   {

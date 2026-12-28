@@ -352,7 +352,8 @@ describe('who may see pull requests', () => {
         .replace(':sprint', 'current')
         .replace('/rules/:id', `/rules/${ruleId}`)
         // Somebody else's, which looks missing to everyone.
-        .replace('/project-drafts/:id', `/project-drafts/${ruleId}`);
+        .replace('/project-drafts/:id', `/project-drafts/${ruleId}`)
+        .replace('/attachments/:id', `/attachments/${ruleId}`);
       expect(path).not.toContain(':');
       const days = { from: '2026-12-01', to: '2026-12-31' };
       const query = /time\.csv/.test(path) ? `?${new URLSearchParams(days).toString()}` : '';

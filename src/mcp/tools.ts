@@ -521,6 +521,20 @@ const getIssue = tool({
       )
       .optional()
       .describe('Left out if your role may not see them, or the project uses no repository'),
+    attachments: z
+      .array(
+        z.object({
+          name: z.string(),
+          bytes: z.number(),
+          by: z.string(),
+          at: z.string(),
+          in_text: z.string().describe('How a description or comment refers to it'),
+        }),
+      )
+      .optional()
+      .describe(
+        "Files on the issue, if any. You can't open them, so ask the person when one matters. When you rewrite a description, keep its ![...](kajfile:...) and [...](kajfile:...) as they are",
+      ),
     comments: z
       .array(z.object({ by: z.string(), at: z.string(), body: z.string() }))
       .describe('Oldest first, written by users'),
@@ -605,6 +619,17 @@ const getIssue = tool({
               latest_commits: pull.commits
                 .slice(0, 10)
                 .map(({ sha, message, author, at }) => ({ sha, message, by: author, at })),
+            })),
+          }
+        : {}),
+      ...(issue.attachments.length > 0
+        ? {
+            attachments: issue.attachments.map((file) => ({
+              name: file.name,
+              bytes: file.bytes,
+              by: file.by.name,
+              at: file.at,
+              in_text: `kajfile:${file.id}`,
             })),
           }
         : {}),

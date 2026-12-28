@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import cookieParser from 'cookie-parser';
 import express, {
   type ErrorRequestHandler,
@@ -11,6 +13,7 @@ import type { z } from 'zod';
 import { config } from '../config.js';
 import { sessionLifetimeMs } from '../services/auth.js';
 import { resolveSession, type Ctx, type Session } from '../services/context.js';
+import type { ReadableFile } from '../services/files/attachments.js';
 import { AppError, invalid, notFound } from '../services/errors.js';
 import { toAppError } from './errors.js';
 import { log } from './log.js';
@@ -66,6 +69,30 @@ async function receiveFile(req: Request, res: Response, most: number) {
   return { name, bytes: Buffer.isBuffer(req.body) ? new Uint8Array(req.body) : new Uint8Array() };
 }
 
+/**
+ * Sends a file that someone attached. Whatever is in it must never act as a page of Kaj: only pictures
+ * are named for what they are, and everything else can only be saved.
+ */
+async function sendAttachment(req: Request, res: Response, file: ReadableFile) {
+  if (file.address) {
+    // The address is a key to this file for a few minutes, so nothing on the way may keep it.
+    return res.set('cache-control', 'no-store').redirect(302, file.address);
+  }
+  res.set({
+    'content-type': file.type,
+    'content-disposition': file.disposition,
+    'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
+    // A browser may keep it, but asks each time, so that access can end at any moment.
+    'cache-control': 'private, no-cache',
+    etag: `"${file.id}"`,
+  });
+  if (req.fresh) return void res.status(304).end();
+  // Before anything is sent, so that a problem with the storage can still be told.
+  const bytes = await file.read();
+  res.set('content-length', String(file.bytes));
+  await pipeline(Readable.from(bytes), res);
+}
+
 function handle(route: Route): RequestHandler {
   return async (req, res) => {
     const requestId = res.locals.requestId as string;
@@ -108,7 +135,8 @@ function handle(route: Route): RequestHandler {
       { session, ctx },
     );
     res.status(route.status);
-    if (route.file) {
+    if (route.attachment) await sendAttachment(req, res, result as ReadableFile);
+    else if (route.file) {
       const { name, text } = result as File;
       res.attachment(name).type('text/csv').send(text);
     } else if (route.response) res.json(route.response.parse(result));
@@ -129,9 +157,21 @@ const logRequests: RequestHandler = (_req, res, next) => {
   next();
 };
 
+/** The person closed the page, or stopped the download. */
+const isGone = (error: unknown) =>
+  (error as { code?: string }).code === 'ERR_STREAM_PREMATURE_CLOSE';
+
 const showError: ErrorRequestHandler = (error: unknown, _req: Request, res, _next) => {
+  if (res.headersSent) {
+    // In the middle of a file. Cutting it off is the only way left to say so.
+    if (!isGone(error)) toAppError(error, res.locals.requestId as string);
+    return void res.destroy();
+  }
   const shown = toAppError(error, res.locals.requestId as string);
   if (shown.status === 429) res.set('retry-after', String(shown.details.retryAfterSeconds));
+  // Set for a file that couldn't be sent after all.
+  for (const name of ['content-type', 'content-disposition', 'content-length', 'etag'])
+    res.removeHeader(name);
   const { code, message, details } = shown;
   res.status(shown.status).json({ error: { code, message, details } });
 };

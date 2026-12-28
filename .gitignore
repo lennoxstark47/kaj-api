@@ -7,4 +7,5 @@ coverage/
 graphify-out/
 .pgdata/
 .outbox/
+.attachments/
 .DS_Store

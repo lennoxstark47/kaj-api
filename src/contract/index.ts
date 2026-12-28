@@ -100,6 +100,8 @@ export const createIssueBody = issueFields
       .array(z.object({ title: issueTitle }))
       .max(20, 'Use 20 subtasks or fewer')
       .optional(),
+    /** Files that were added while it was being written. */
+    attachments: z.array(id).max(100, 'Add 100 files or fewer').optional(),
   });
 export const updateIssueBody = issueFields
   .partial()
@@ -341,6 +343,18 @@ export const createDraftedBody = draftChoices.extend(createProjectBody.partial()
 export const documentUpload = z.object({
   name: z.string().trim().min(1, 'The name of the file is missing').max(255).refine(storable),
   bytes: z.instanceof(Uint8Array),
+});
+export const newAttachmentBody = z.object({
+  name: z.string().min(1, 'The name of the file is missing').max(1000).refine(storable),
+  bytes: z.int().min(1, 'This file is empty'),
+  /** Empty while the issue is still being written. createIssueBody then names the file. */
+  issue: issueKey.nullable(),
+});
+/** One part of a file, as it is. */
+export const attachmentPart = z.object({ bytes: z.instanceof(Uint8Array) });
+export const attachmentQuery = z.object({
+  /** To save it. Without this, a picture can be shown in a page. */
+  download: z.literal('1').optional(),
 });
 export const updateProjectBody = z
   .object({
@@ -739,6 +753,8 @@ export const workspace = workspaceSummary.extend({
   mcpEnabled: z.boolean(),
   /** Whether an admin turned AI on. Without it, buttons that need a model aren't shown. */
   ai: z.boolean(),
+  /** How large an attached file may be. Empty when Kaj has nowhere to keep files. */
+  mostFileBytes: z.number().int().nullable(),
 });
 export const aiSettings = z.object({
   enabled: z.boolean(),
@@ -1044,6 +1060,24 @@ export const moveChoice = z.object({
   short: z.string().nullable(),
   why: z.enum(['not_allowed', 'not_ready', 'not_you']).nullable(),
 });
+export const attachment = z.object({
+  id,
+  name: z.string(),
+  bytes: z.number().int(),
+  /** A picture can be shown. Anything else is only for saving. */
+  image: z.boolean(),
+  by: person,
+  at: when,
+  canDelete: z.boolean(),
+});
+/** How to send a file: in parts of this size, one after the other. The last may be smaller. */
+export const startedAttachment = z.object({
+  id,
+  partBytes: z.number().int(),
+  parts: z.number().int(),
+});
+/** The file once its last part is there. */
+export const receivedPart = z.object({ attachment: attachment.nullable() });
 export const issue = z.object({
   id,
   key: z.string(),
@@ -1088,6 +1122,8 @@ export const issue = z.object({
       claude: claudeMark.nullable(),
     }),
   ),
+  /** Oldest first. */
+  attachments: z.array(attachment),
   version: z.number(),
   /**
    * Open ones first, at most 50. Left out for someone who may not see them, and when there are none

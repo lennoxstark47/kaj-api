@@ -16,6 +16,7 @@ const requirements: [row: string, permissions: ProjectPermission[], answers: str
     'yes yes yes',
   ],
   ['Create, change and archive issues', ['issue.write'], 'no yes yes'],
+  ['Delete files that others added', ['attachment.delete_any'], 'no no yes'],
   [
     'See pull requests, and what automation rules did',
     ['development.view', 'automation.view'],
