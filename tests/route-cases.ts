@@ -17,7 +17,13 @@ import {
   type World,
 } from './helpers/world.js';
 
-type Request = { path: string; body?: object; file?: { name: string; text: string } };
+type Request = {
+  path: string;
+  body?: object;
+  file?: { name: string; text: string };
+  /** One part of an attached file. */
+  part?: string;
+};
 
 /**
  * One case for every route in a workspace. The expected answers come from "People and roles" in the
@@ -76,6 +82,17 @@ async function newComment(world: World) {
     .post(`${world.base}/issues/${key}/comments`, { body: 'From the developer' })
     .expect(201);
   return `${world.base}/comments/${(body as { id: string }).id}`;
+}
+
+/** A file that the developer began to attach, and sent if "whole". */
+async function newAttachment(world: World, whole: boolean) {
+  const { key } = await newIssue(world);
+  const { body } = await world.developer
+    .post(`${world.base}/projects/MED/attachments`, { name: 'notes.txt', bytes: 5, issue: key })
+    .expect(201);
+  const path = `${world.base}/attachments/${(body as { id: string }).id}`;
+  if (whole) await world.developer.sendPart(`${path}/parts/1`, 'Hello').expect(200);
+  return path;
 }
 
 /** Time the developer logged. */
@@ -628,6 +645,26 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       path: `${w.base}/issues/${(await newIssue(w)).key}/catch-up/discussion`,
     }),
     expect: issueWriters(409),
+  },
+  'POST /projects/:key/attachments': {
+    request: async (w) => ({
+      path: `${w.base}/projects/MED/attachments`,
+      body: { name: 'notes.txt', bytes: 5, issue: (await newIssue(w)).key },
+    }),
+    expect: issueWriters(201),
+  },
+  // Until it is complete, a file is only there for the person who sends it.
+  'PUT /attachments/:id/parts/:part': {
+    request: async (w) => ({ path: `${await newAttachment(w, false)}/parts/1`, part: 'Hello' }),
+    expect: { ...everyone(404), developer: 200 },
+  },
+  'GET /attachments/:id/file': {
+    request: async (w) => ({ path: `${await newAttachment(w, true)}/file` }),
+    expect: projectMembers(200),
+  },
+  'DELETE /attachments/:id': {
+    request: async (w) => ({ path: await newAttachment(w, true) }),
+    expect: issueWriters(204),
   },
   'POST /issues/:key/comments': {
     request: async (w) => ({

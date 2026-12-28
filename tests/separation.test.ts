@@ -49,6 +49,11 @@ beforeAll(async () => {
        values ($1, $2, 'Clinic booking', 'CLN', 'failed', 'Try again', now() + interval '7 days')`,
       [world.workspaceId, world.manager.id],
     );
+    await asOwner(
+      `insert into attachments (workspace_id, project_id, issue_id, added_by, name, type, bytes, parts_received, ready_at)
+       select $1, $2, id, $3, 'notes.txt', 'text/plain', 5, 1, now() from issues where project_id = $2 limit 1`,
+      [world.workspaceId, world.projectId, world.manager.id],
+    );
     // Finished, so that the worker in tests/jobs.test.ts leaves it alone.
     await asOwner(
       `insert into jobs (workspace_id, kind, payload, finished_at) values ($1, 'test.none', '{}', now())`,
@@ -124,6 +129,7 @@ const tenantTables = [
   'issues',
   'issue_labels',
   'comments',
+  'attachments',
   'activity',
   'access_tokens',
   'request_keys',

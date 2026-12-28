@@ -7,6 +7,7 @@ import { log, safeError } from './http/log.js';
 import { forgetOldAnswers } from './services/ai/answers.js';
 import { readCatalogue } from './services/ai/catalogue.js';
 import { forgetOldRuns } from './services/automation/log.js';
+import { eraseOldFiles, mostFileBytes } from './services/files/attachments.js';
 import { everyHour } from './services/hourly.js';
 import { forgetOldMessages } from './services/github/receive.js';
 import { askForMissedMessages } from './services/github/missed.js';
@@ -25,6 +26,9 @@ export async function startServer() {
   if (!canSendMail()) {
     log.warn('SMTP_URL is not set: people who forget their password cannot reset it.');
   }
+  if (mostFileBytes() === null) {
+    log.warn('S3_BUCKET and ATTACHMENTS_DIR are not set: people cannot attach files to issues.');
+  }
   const app = createApp();
   const failed = (what: string) => (error: unknown) => log.error(safeError(error), what);
   const stopHourly = [
@@ -32,6 +36,7 @@ export async function startServer() {
     everyHour(forgetOldRuns, failed('could not forget what rules did 90 days ago')),
     everyHour(forgetOldAnswers, failed('could not forget what AI answered 30 days ago')),
     everyHour(forgetOldDrafts, failed('could not forget drafts of projects after 7 days')),
+    everyHour(eraseOldFiles, failed('could not erase old attachments')),
     everyHour(readCatalogue, failed('could not read the list of AI models')),
     everyHour(removeFinishedJobs, failed('could not remove finished jobs')),
   ];

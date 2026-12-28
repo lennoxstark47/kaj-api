@@ -25,6 +25,8 @@ const projectPermissions = {
   'project.view': ['viewer', 'developer', 'manager'],
   'comment.create': ['viewer', 'developer', 'manager'],
   'issue.write': ['developer', 'manager'],
+  // Your own files come with writing issues. Those of others are for whoever runs the project.
+  'attachment.delete_any': ['manager'],
   // Pull requests and their commits. A viewer is often a client, and their titles aren't for them.
   'development.view': ['developer', 'manager'],
   // Who could take an issue, from how others like it went. It tells about colleagues and pull requests.

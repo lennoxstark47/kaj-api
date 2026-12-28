@@ -9,6 +9,8 @@ import * as changes from '../services/changes.js';
 import { catchUpOnDiscussion } from '../services/catch-up/discussion.js';
 import { catchUp } from '../services/catch-up/known.js';
 import * as comments from '../services/comments.js';
+import * as files from '../services/files/attachments.js';
+import { partBytes } from '../services/files/shown.js';
 import * as github from '../services/github/connect.js';
 import * as linking from '../services/github/linking.js';
 import * as issueViews from '../services/issue-views.js';
@@ -31,6 +33,7 @@ import * as workflow from '../services/workflow.js';
 import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.js';
 
 const keyParam = z.object({ key: z.string() });
+const partParams = z.object({ id: z.uuid(), part: z.coerce.number().int().min(1).max(200) });
 const idParam = z.object({ id: z.uuid() });
 const linkParams = z.object({ key: z.string(), id: z.uuid() });
 const keyAndIdParams = z.object({ key: z.string(), id: z.uuid() });
@@ -864,6 +867,53 @@ export const routes: Route[] = [
       response: c.catchUpDiscussion,
     },
     ({ params }, ctx) => catchUpOnDiscussion(ctx, params.key),
+  ),
+  // Files on issues. They come in parts, because servers on the way refuse large requests.
+  workspaceRoute(
+    'post',
+    '/projects/:key/attachments',
+    'issue.write',
+    {
+      summary: 'Begin to attach a file, to an issue or to one that is still being written',
+      params: keyParam,
+      body: c.newAttachmentBody,
+      response: c.startedAttachment,
+      status: 201,
+    },
+    ({ params, body }, ctx) => files.startAttachment(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'put',
+    '/attachments/:id/parts/:part',
+    'issue.write',
+    {
+      summary: 'Send one part of a file. The answer to the last part is the file',
+      params: partParams,
+      body: c.attachmentPart,
+      upload: partBytes,
+      part: true,
+      response: c.receivedPart,
+    },
+    ({ params, body }, ctx) => files.receivePart(ctx, params.id, params.part, body.bytes),
+  ),
+  workspaceRoute(
+    'get',
+    '/attachments/:id/file',
+    'project.view',
+    {
+      summary: 'The attached file itself. Pictures can be shown, everything else is only saved',
+      params: idParam,
+      query: c.attachmentQuery,
+      attachment: true,
+    },
+    ({ params }, ctx) => files.readAttachment(ctx, params.id),
+  ),
+  workspaceRoute(
+    'delete',
+    '/attachments/:id',
+    'issue.write',
+    { summary: 'Delete a file from an issue', params: idParam },
+    ({ params }, ctx) => files.removeAttachment(ctx, params.id),
   ),
   workspaceRoute(
     'post',

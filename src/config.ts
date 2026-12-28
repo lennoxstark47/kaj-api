@@ -28,6 +28,9 @@ const githubNames = [
   'GITHUB_WEBHOOK_SECRET',
 ] as const;
 
+/** All of these, or none. */
+const s3Names = ['S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const;
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -57,6 +60,22 @@ const schema = z
     GITHUB_API_URL: z.preprocess(blankIsMissing, address.default('https://api.github.com')),
     /** Only for tests. The key belongs to a workspace, so it is in the database, not here. */
     OPENROUTER_URL: z.preprocess(blankIsMissing, address.default('https://openrouter.ai')),
+    /** Where attached files are: a private bucket, or a folder on this server. Off without either. */
+    S3_BUCKET: optional(
+      z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/, 'has small letters, numbers and dashes only'),
+    ),
+    S3_REGION: optional(z.string().regex(/^[a-z0-9-]+$/, 'looks like eu-central-1')),
+    S3_ACCESS_KEY_ID: optional(z.string().trim()),
+    S3_SECRET_ACCESS_KEY: optional(z.string().trim()),
+    /** Only for a server that isn't Amazon's, such as MinIO. */
+    S3_ENDPOINT: optional(address),
+    ATTACHMENTS_DIR: optional(z.string()),
+    ATTACHMENTS_MAX_MB: z.preprocess(
+      blankIsMissing,
+      z.coerce.number().int().min(1).max(500).default(50),
+    ),
   })
   .superRefine((env, ctx) => {
     const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -64,6 +83,13 @@ const schema = z
     const missing = githubNames.filter((name) => env[name] === undefined);
     if (missing.length > 0 && missing.length < githubNames.length) {
       refuse(`${missing.join(', ')} must be set too, or none of the GitHub settings`);
+    }
+    const missingS3 = s3Names.filter((name) => env[name] === undefined);
+    if (missingS3.length > 0 && missingS3.length < s3Names.length) {
+      refuse(`${missingS3.join(', ')} must be set too, or none of the S3 settings`);
+    }
+    if (env.S3_BUCKET && env.ATTACHMENTS_DIR) {
+      refuse('S3_BUCKET and ATTACHMENTS_DIR are both set. Files can only be kept in one place');
     }
     if (env.NODE_ENV === 'production') {
       if (![env.GITHUB_URL, env.GITHUB_API_URL].every((url) => url.startsWith('https://'))) {

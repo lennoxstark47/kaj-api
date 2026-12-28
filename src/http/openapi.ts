@@ -44,7 +44,11 @@ export function openApiDocument(routes: Route[]) {
     (paths[path] ??= {})[route.method] = {
       summary: route.summary,
       'x-access': route.access,
-      parameters: [...inPath, ...inQuery, ...(route.upload === null ? [] : [fileName])],
+      parameters: [
+        ...inPath,
+        ...inQuery,
+        ...(route.upload === null || route.part ? [] : [fileName]),
+      ],
       ...(route.upload !== null
         ? { requestBody: { required: true, ...bytes } }
         : route.body
@@ -54,6 +58,7 @@ export function openApiDocument(routes: Route[]) {
         [route.status]: {
           description: 'Success',
           ...(route.file ? { content: { 'text/csv': { schema: { type: 'string' } } } } : {}),
+          ...(route.attachment ? bytes : {}),
           ...(route.response ? json(route.response, 'output') : {}),
         },
         default: { description: 'Error', ...json(apiError, 'output') },

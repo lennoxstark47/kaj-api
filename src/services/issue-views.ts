@@ -19,6 +19,7 @@ import { showRule } from './automation/shown.js';
 import { branchName } from './branch-name.js';
 import type { Ctx } from './context.js';
 import { notFound } from './errors.js';
+import { attachmentsOn } from './files/shown.js';
 import { pullsOnCards, pullsOnIssue } from './github/pull-views.js';
 import { permissionsInProject } from './permissions.js';
 import { findProject, type FoundProject } from './projects.js';
@@ -183,6 +184,7 @@ export async function describeIssue(tx: Tx, ctx: Ctx, project: FoundProject, iss
       claude: showMark(claude),
     })),
     ...(pullRequests ? { pullRequests } : {}),
+    attachments: await attachmentsOn(tx, ctx, project, issueId),
     version: issue.version,
     archived: issue.archivedAt !== null,
     createdAt: issue.createdAt.toISOString(),

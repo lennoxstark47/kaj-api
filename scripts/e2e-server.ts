@@ -28,6 +28,8 @@ Object.assign(process.env, {
   MAIL_OUTBOX_DIR: process.env.MAIL_OUTBOX_DIR ?? join(tmpdir(), 'kaj-e2e-mail'),
   SMTP_URL: '',
   LOG_LEVEL: 'warn',
+  S3_BUCKET: '',
+  ATTACHMENTS_DIR: join(dir, 'files'),
   ...githubSettings(),
 });
 const openRouter = await startOpenRouterForBrowsers();

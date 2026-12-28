@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { issueType, ticketFinding } from '../../contract/index.js';
+import { withoutFiles } from '../ai/text.js';
 
 /*
  * What could be clearer in a ticket, found by patterns. No model is asked. The words are the list in
@@ -64,7 +65,7 @@ type Line = { text: string; label: { name: string; rest: string } | null };
 
 function readLines(description: string): Line[] {
   // What is inside code says nothing about how the ticket is written.
-  const lines = description.normalize('NFC').split(/\r?\n/);
+  const lines = withoutFiles(description).normalize('NFC').split(/\r?\n/);
   let code = false;
   const kept: Line[] = [];
   for (const text of lines) {

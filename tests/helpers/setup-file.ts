@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
 
 /**
@@ -15,6 +16,8 @@ Object.assign(process.env, {
   MAIL_OUTBOX_DIR: inject('mailDir'),
   LOG_LEVEL: 'silent',
   SMTP_URL: '',
+  S3_BUCKET: '',
+  ATTACHMENTS_DIR: join(inject('mailDir'), '..', 'files'),
   MAIL_FROM: '',
   GITHUB_APP_ID: '4242',
   GITHUB_APP_SLUG: 'kaj-test',

@@ -27,7 +27,7 @@ export function forModel(text: string, taken: string[] = []): Sendable {
   const seen = new Set<string>();
   let code = false;
   const kept: string[] = [];
-  for (const line of text.normalize('NFC').split(/\r?\n/)) {
+  for (const line of withoutFiles(text).normalize('NFC').split(/\r?\n/)) {
     if (/^\s*(?:```|~~~)/.test(line)) {
       code = !code;
       continue;
@@ -44,6 +44,16 @@ export function forModel(text: string, taken: string[] = []): Sendable {
       written.replace(/\[(?:code|email) (\d+)\]/g, (all, n: string) => taken[Number(n) - 1] ?? all),
   };
 }
+
+/**
+ * A text without its references to attached files. A picture goes, because nothing here can see it, and
+ * a file keeps its name. The ids in them are only numbers to whoever reads the text.
+ */
+export const withoutFiles = (text: string) =>
+  text.replace(
+    /(!?)\[((?:\\.|[^\]\\\n])*)\]\(<?kajfile:[^)\n]*\)/g,
+    (_all, picture: string, name: string) => (picture ? '' : name),
+  );
 
 /** Ends of sentences in Latin scripts need a space after them, or "3.5" would be two. */
 const sentenceEnd = /(?<=[.!?])\s+|(?<=[।॥。！？؟])\s*/u;

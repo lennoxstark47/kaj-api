@@ -48,6 +48,14 @@ export class Person {
       .set('content-type', 'application/octet-stream')
       .set('x-kaj-file-name', encodeURIComponent(name))
       .send(Buffer.from(file as string));
+  /** One part of an attached file, without a name. */
+  sendPart = (path: string, bytes: string | Uint8Array) =>
+    request(app)
+      .put(`/api/v1${path}`)
+      .set('x-kaj-request', '1')
+      .set('cookie', this.cookie)
+      .set('content-type', 'application/octet-stream')
+      .send(Buffer.from(bytes as string));
 }
 
 /** Someone not signed in. */

@@ -50,7 +50,7 @@ The tools are described in `docs/02-mcp-server.md`.
 
 ## Run it in production
 
-[deploy/DEPLOY.md](deploy/DEPLOY.md) leads to the guides for development (branch `dev`) and production (branch `prod`) on a server with Docker, step by step. The web app goes on S3 and CloudFront: see `deploy/CLOUDFRONT.md` in `kaj-web`.
+[deploy/DEPLOY.md](deploy/DEPLOY.md) leads to the guides for development (branch `dev`) and production (branch `prod`) on a server with Docker, step by step. The web app goes on S3 and CloudFront: see `deploy/CLOUDFRONT.md` in `kaj-web`. Where attached files are kept, and how to back them up: [deploy/ATTACHMENTS.md](deploy/ATTACHMENTS.md).
 
 GitHub Actions checks every pull request and deploys pushes to `dev` and `prod`: [deploy/PIPELINE.md](deploy/PIPELINE.md).
 
