@@ -156,7 +156,7 @@ async function writeTickets(
 }
 const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-const dayInWords = (day: string, weekday = false) =>
+export const dayInWords = (day: string, weekday = false) =>
   new Intl.DateTimeFormat('en-GB', {
     ...(weekday ? { weekday: 'long' } : {}),
     day: 'numeric',
@@ -225,8 +225,8 @@ export async function composeDraft(
   const numbered = found.flatMap((one) => one?.asked ?? []).map((one, at) => ({ one, at }));
   const placed = documents.map((document, index) => ({ placed: place(document.blocks), index }));
   const told = readWords(placed, splitSentences);
-  // How work is finished is for the workflow, not a ticket.
-  const process = new Set(told.workflow.map(({ source: { text } }) => text));
+  // How work is finished is for the workflow, not a ticket. Without a workflow it would be lost.
+  const process = new Set(options.workflow ? told.workflow.map(({ source }) => source.text) : []);
   const wanted = numbered.filter(({ one }) => !process.has(one.text));
 
   const known = [...new Set(ready.flatMap(({ epic }) => epic ?? []))];
@@ -251,9 +251,14 @@ export async function composeDraft(
     .map(({ raw }) => raw);
   const first = (raw: Raw) => raw.sources[0]!.document;
   const each = [...ready, ...written].sort((a, b) => first(a) - first(b));
+  const used = new Set(each.flatMap((raw) => raw.sources.map(({ text }) => text)));
+  const unused = wanted
+    .map(({ one }) => one)
+    .filter((one) => !used.has(one.text) && (one.likely || one.later));
   // Before joining, or two rules that contradict each other would become one.
   const { conflicts, compared } = await compare(
-    each.filter(({ why }) => why === null),
+    each.filter(({ why }) => why === null).flatMap(({ sources }) => sources),
+    unused.filter(({ later }) => !later).map(source),
     byAi ? ask : null,
   );
   if (byAi) step();
@@ -264,23 +269,24 @@ export async function composeDraft(
     }),
   );
 
-  // A sentence that surely asks for something, and that AI made nothing of.
-  const used = new Set(all.flatMap((raw) => raw.sources.map(({ text }) => text)));
-  const unused = byAi
-    ? wanted.flatMap(({ one }) =>
-        used.has(one.text) || !(one.sure || one.later)
-          ? []
-          : [plainTicket(source(one), null, one.later ? 'later' : 'no_work')],
-      )
-    : [];
-
   const inside = all.filter(({ why }) => why === null);
+  // Everything that may ask for something is in a ticket, in a question or here, so that the person
+  // sees what became of it.
+  const shown = new Set(conflicts.flatMap(({ sources }) => sources.map(({ text }) => text)));
+  if (told.deadline) shown.add(told.deadline.source.text);
+  const nothingMade = unused
+    .filter(({ text }) => !shown.has(text))
+    // Those that surely ask for something come first.
+    .sort((a, b) => Number(b.sure) - Number(a.sure))
+    .map((one) =>
+      plainTicket(source(one), null, one.later ? 'later' : byAi ? 'no_work' : 'not_sure'),
+    );
   const outside: Raw[] = [
     ...all.filter(({ why }) => why !== null),
     ...inside.slice(mostTickets).map((raw) => ({ ...raw, why: 'too_many' as const })),
-    ...unused,
+    ...nothingMade,
   ];
-  if (inside.length + outside.length === 0) {
+  if (inside.length + outside.filter(({ why }) => why !== 'not_sure').length === 0) {
     throw invalid({
       files:
         'Kaj found nothing in these documents that asks for work. Choose others, or create the project empty.',
@@ -334,22 +340,31 @@ export async function composeDraft(
     epics,
     sprints,
     questions,
+    deadline: told.deadline,
     workflow: options.workflow ? told.workflow : [],
   };
 }
 
 type Clash = { question: string; sources: [Source, Source] };
 
-/** Statements that can't both be true. Without an answer the draft is still good, and says so. */
+/**
+ * Statements that can't both be true: of two tickets, or of a ticket and a sentence that nothing was
+ * made of. Without an answer the draft is still good, and says so.
+ */
 async function compare(
-  tickets: Raw[],
+  inTickets: Source[],
+  unused: Source[],
   ask: Ask | null,
 ): Promise<{ conflicts: Clash[]; compared: boolean }> {
-  const statements = tickets
-    .flatMap(({ sources }) => sources)
-    .filter((one, at, all) => all.findIndex(({ text }) => text === one.text) === at);
   if (!ask) return { conflicts: [], compared: false };
-  const prepared = prepareConflicts(statements.map(({ text }) => text));
+  const once = (all: Source[]) =>
+    all.filter((one, at) => all.findIndex(({ text }) => text === one.text) === at);
+  const first = once(inTickets);
+  const statements = [...first, ...once(unused)];
+  const prepared = prepareConflicts(
+    statements.map(({ text }) => text),
+    first.length,
+  );
   if (prepared.pairs === 0) return { conflicts: [], compared: true };
   try {
     const found = await ask(prepared);

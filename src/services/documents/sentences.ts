@@ -24,6 +24,8 @@ export type Asked = Source & {
   later: boolean;
   /** It asks for something. The others only may, and are there so that nothing is missed. */
   sure: boolean;
+  /** Close enough to it that the person is told when nothing is made of it. */
+  likely: boolean;
 };
 
 const w = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, 'giu');
@@ -63,6 +65,10 @@ const today = w(
 const opinion = w(
   "I|my|me|I[’']m|I[’']ve|we (?:think|believe|hope|feel|expect|discovered|mention|would like to see)|perhaps|probably|personally|of course|frankly|honestly|proud|laugh|interesting|surprised|wonder",
 );
+/** Someone still has to choose. That is no work, but nobody should miss it. */
+const undecided = w(
+  "(?:not|haven[’']t|hasn[’']t)(?: been| yet){0,2} decided|undecided|to be decided|tbd|open questions?",
+);
 const orders =
   /^(?:add|allow|ask|assign|block|build|calculate|cancel|change|check|choose|collect|connect|convert|copy|count|create|define|delete|design|display|edit|enable|enter|export|filter|find|fix|generate|give|handle|hide|import|include|integrate|keep|let|limit|link|list|log|make|manage|mark|migrate|move|notify|offer|open|pay|prevent|print|provide|read|receive|record|refuse|remind|remove|rename|replace|report|restrict|save|scan|search|select|send|set|show|sort|split|stop|store|support|sync|test|track|translate|update|upload|use|validate|view|warn|write)(?![\p{L}\p{N}])/iu;
 
@@ -92,7 +98,8 @@ export function weigh(
     most(software, 1, 3) +
     most(does, 1, 2) +
     most(passive, 1, 2) +
-    most(trouble, 1.5, 3) -
+    most(trouble, 1.5, 3) +
+    most(undecided, 3, 3) -
     most(past, 1.5, 4.5) -
     most(today, 1.5, 3) -
     most(opinion, 1.5, 4.5);
@@ -126,7 +133,7 @@ export function splitSentences(text: string) {
   return found;
 }
 
-type Weighed = Omit<Asked, 'sure'> & { points: number; letters: number };
+type Weighed = Omit<Asked, 'sure' | 'likely'> & { points: number; letters: number };
 
 /** A row says what its columns are called, or "At once" means nothing. */
 const rowText = (cells: string[], head: string[] | null) =>
@@ -138,6 +145,8 @@ const rowText = (cells: string[], head: string[] | null) =>
   );
 
 const enough = 4;
+/** Below it are mostly stories and greetings. Nobody would look through those. */
+const close = 3;
 const maybe = 0;
 /** Of what is only maybe asked for, no more is sent than makes this part of the text. */
 const partSent = 0.45;
@@ -188,7 +197,7 @@ export function findAsked(document: Pick<Document, 'blocks'>, index: number): Fo
       };
       const words = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
       // In a section about later, its list is what is kept. Around it there are only reasons.
-      if (section === 'later' || saysLater.test(text)) {
+      if (section === 'later' || saysLater(text)) {
         const counts =
           section === 'later' ? block.kind !== 'text' || !listed.has(under) : words >= 5;
         if (counts && (section !== 'later' || at === 0)) {
@@ -213,7 +222,11 @@ export function findAsked(document: Pick<Document, 'blocks'>, index: number): Fo
   return {
     asked: seen
       .filter((one) => kept.has(one))
-      .map(({ points, letters: _letters, ...one }) => ({ ...one, sure: points >= enough })),
+      .map(({ points, letters: _letters, ...one }) => ({
+        ...one,
+        sure: points >= enough,
+        likely: points >= close,
+      })),
     english,
     letters: { all, kept: sum },
   };

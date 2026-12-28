@@ -56,7 +56,7 @@ const ticketsJob: Job<z.infer<typeof answered>> = {
     'You turn sentences from documents about a software project into tickets for the team that builds it.',
     'You get JSON: epics, each with its number, and sentences, each with its number n under the heading where it stands.',
     'Make a ticket for everything that the software must do, that the team must build, or that must be prepared for it. Go through the sentences one by one, so that none is forgotten. Also when a sentence says it indirectly, such as a complaint about something that the software should make better.',
-    'One sentence can ask for two different things: then make two tickets. Several sentences can ask for the same thing: then make one ticket and name them all.',
+    'One sentence can ask for two different things: then make two tickets. Several sentences can ask for the same thing: then make one ticket and name them all. A sentence that only says why the next one is needed belongs to the ticket of the next one.',
     'Make no ticket from a sentence that asks for nothing: how things are done today, history, reasons, opinions, meetings, people, contracts, goals that the project hopes to reach, and tasks that have nothing to do with the software. Look at the heading: under one about today, the background or the present situation, sentences describe what the software will replace, so they hardly ever ask for anything.',
     'from: the numbers of the sentences that ask for it.',
     'title: at most 10 words that say what someone can do or what the system does, such as "Patients cancel a visit online". Not a whole sentence, and no full stop.',
@@ -95,7 +95,7 @@ const conflictsJob: Job<Conflicts> = {
   answer: z.strictObject({
     conflicts: z.array(z.strictObject({ a: z.int(), b: z.int(), question: z.string() })),
   }),
-  mostText: 16_000,
+  mostText: 20_000,
   mostTokensOut: 1000,
   temperature: 0,
   remember: false,
@@ -222,18 +222,38 @@ export function prepareTickets(asked: Asked[], epics: string[]) {
 
 export const source = ({ document, page, under, text }: Asked) => ({ document, page, under, text });
 
-const mostPairs = 60;
-/** Two statements about much the same, by the words they share. */
-export function pairsOf(statements: string[]) {
+const mostPairs = 80;
+/** Of a statement that became no ticket, only what is this close to one that did. */
+const closeEnough = 0.25;
+/**
+ * Two statements about much the same, by the words they share. The first ones, as many as inTickets,
+ * are in tickets. A question about two others would have no ticket to stand in.
+ *
+ * What contradicts a statement is nearly always the one that is most like it, but that can still be
+ * little: "Customers don't need an account" shares one word with the sentence that asks for one. So
+ * the closest one to each statement comes before all others.
+ */
+export function pairsOf(statements: string[], inTickets = statements.length) {
   const items = statements.map((title, index) => ({ title, index }));
   const compare = readTitles(items);
-  const pairs: { a: number; b: number; alike: number }[] = [];
+  const pairs: { a: number; b: number; alike: number; closest: boolean }[] = [];
   for (const one of items) {
     for (const { item, alike } of compare(one.title)) {
-      if (item.index > one.index) pairs.push({ a: one.index, b: item.index, alike });
+      if (item.index <= one.index || one.index >= inTickets) continue;
+      if (item.index >= inTickets && alike < closeEnough) continue;
+      pairs.push({ a: one.index, b: item.index, alike, closest: false });
     }
   }
-  return pairs.sort((x, y) => y.alike - x.alike).slice(0, mostPairs);
+  pairs.sort((x, y) => y.alike - x.alike);
+  const seen = new Set<number>();
+  for (const pair of pairs) {
+    pair.closest = !seen.has(pair.a) || !seen.has(pair.b);
+    seen.add(pair.a).add(pair.b);
+  }
+  return [...pairs.filter((one) => one.closest), ...pairs.filter((one) => !one.closest)].slice(
+    0,
+    mostPairs,
+  );
 }
 
 const longWords = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}]{4,}/gu) ?? [];
@@ -248,9 +268,9 @@ const wordsIn = (text: string) =>
     (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) ?? []).map((word) => word.slice(0, 4)),
   );
 /**
- * Small models often ask the right question and name the sentence beside the one it is about. So of
+ * Small models sometimes ask the right question and name the sentence beside the one it is about. So of
  * the statements that were paired with the other one, the one that has most of the question's words is
- * taken. A tie changes nothing.
+ * taken. One word more is chance: it made 10 of 48 right answers wrong, and two made none.
  */
 export function betterPair(
   question: string,
@@ -265,17 +285,27 @@ export function betterPair(
   for (const pair of pairs) {
     if (![pair.a, pair.b].some((n) => n === found.a || n === found.b)) continue;
     const sum = shared(pair.a) + shared(pair.b);
-    if (sum > most) [best, most] = [{ a: pair.a, b: pair.b }, sum];
+    if (sum > most + (best === found ? 1 : 0)) [best, most] = [{ a: pair.a, b: pair.b }, sum];
   }
   return best;
 }
 
 export type Conflict = { question: string; a: number; b: number };
-export function prepareConflicts(statements: string[]) {
-  const pairs = pairsOf(statements);
+export function prepareConflicts(statements: string[], inTickets?: number) {
   const taken: string[] = [];
-  const used = [...new Set(pairs.flatMap(({ a, b }) => [a, b]))].sort((x, y) => x - y);
-  const clean = new Map(used.map((n) => [n, tidy(forModel(statements[n]!, taken).text)]));
+  const clean = new Map<number, string>();
+  const pairs: { a: number; b: number }[] = [];
+  let letters = 0;
+  // The closest first, for as long as there is room.
+  for (const { a, b } of pairsOf(statements, inTickets)) {
+    const added = [a, b].filter((n) => !clean.has(n));
+    // What the numbers and signs around them take.
+    letters += added.reduce((sum, n) => sum + statements[n]!.length + 25, 25);
+    if (letters > conflictsJob.mostText) break;
+    for (const n of added) clean.set(n, tidy(forModel(statements[n]!, taken).text));
+    pairs.push({ a, b });
+  }
+  const used = [...clean.keys()].sort((x, y) => x - y);
   const { restore } = forModel('', taken);
   const prepared: Prepared<Conflicts, Conflict[]> = {
     job: conflictsJob,
@@ -288,9 +318,14 @@ export function prepareConflicts(statements: string[]) {
       for (const { question, ...said } of conflicts) {
         const named = { a: Math.min(said.a, said.b) - 1, b: Math.max(said.a, said.b) - 1 };
         const words = tidy(question);
-        // Only what it was asked about. Two others could be a mistake in counting.
-        if (!pairs.some((pair) => pair.a === named.a && pair.b === named.b)) continue;
         if (words === '' || words.length > 160) continue;
+        const [x, y] = [clean.get(named.a), clean.get(named.b)];
+        if (x === undefined || y === undefined || named.a === named.b) continue;
+        // It also finds some that it wasn't asked about. Those could be a mistake in counting, unless
+        // the question is about both.
+        const offered = pairs.some((pair) => pair.a === named.a && pair.b === named.b);
+        const inTicket = inTickets === undefined || named.a < inTickets;
+        if (!offered && !(inTicket && sharesWord(words, x) && sharesWord(words, y))) continue;
         const { a, b } = betterPair(words, named, pairs, (n) => clean.get(n)!);
         const theirs = [named.a, named.b, a, b].map((n) => clean.get(n)!);
         if (madeUp(words, theirs.join('\n')).length > 0) continue;

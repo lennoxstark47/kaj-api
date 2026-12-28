@@ -32,9 +32,18 @@ const about = word(
 const around = word(
   'background|introduction|about (?:us|this document)|summary|overview|purpose|goals?|objectives?|aims?|motivation|context|history|current(?: situation| state| process)?|today|as[- ]is|situation|what we (?:have|want to achieve)|problems?|assumptions?|risks?|worries|confidential(?:ity)?|legal|copyright|disclaimer|liability|terms and conditions|governing law|read this first|the people who|users|personas|budget|leftovers',
 );
-export const saysLater = word(
-  "later (?:version|release|phase|on|stage)|comes? later|for later|not (?:part of (?:this|the first)|included|in scope|needed (?:yet|now|for the first))|out of scope|out-of-scope|exclusions?|excluded|future (?:version|release|work|phase)s?|(?:second|2nd|next) (?:version|release|phase)|(?:version|release|phase) (?:2|two)|v2|parked?|after (?:the )?(?:first (?:version|release|phase)|launch|go[- ]?live)|nice[- ]to[- ]haves?|leave (?:it|that|this|them) until|wish ?list|won[’']t have|postponed?|once the .{3,30} has proved itself",
+const later = word(
+  "later (?:version|release|phase|on|stage)|comes? later|for later|not (?:part of (?:this|the first)|included|in scope|needed (?:yet|now|for the first)|(?:yet )?(?:in|for) (?:(?:the|this|our) (?:first|1st|initial|current) (?:version|release|phase|step|stage|round)|this (?:version|release|phase)))|out of scope|out-of-scope|exclusions?|excluded|future (?:version|release|work|phase)s?|(?:second|2nd|next) (?:version|release|phase)|(?:version|release|phase) (?:2|two)|v2|parked?|after (?:the )?(?:first (?:version|release|phase)|launch|go[- ]?live)|nice[- ]to[- ]haves?|leave (?:it|that|this|them) until|wish ?list|won[’']t have|postponed?|once the .{3,30} has proved itself",
 );
+
+/** Headings for the same that would say too little inside a sentence. */
+const laterAlone =
+  /^(?:later|ideas?|future|parked|not (?:now|yet)|left out|(?:for )?another time|what (?:we|it|this) (?:leave|(?:will not|won[’']t|don[’']t|doesn[’']t|do not|does not) (?:need|do|build|include|cover)).{0,30})$/i;
+/** "Project brief, version 2" is a version of the document, not of what it asks for. */
+const ofDocument =
+  /(?<!\p{L})(?:brief|document|specifications?|specs?|requirements|proposal|draft|minutes|notes|plan|report)(?:\s+\p{L}+)?\s*[,:(–-]\s*(?:version|v)\.?\s*\d/iu;
+/** Whether it says that something is kept for another time. */
+export const saysLater = (text: string) => later.test(text) && !ofDocument.test(text);
 
 export const withoutNumber = (heading: string) =>
   heading
@@ -50,9 +59,8 @@ export const withoutNumber = (heading: string) =>
 function kindOf(headings: string[]): SectionKind {
   // The nearest heading knows best, and one above it says more than nothing.
   for (const heading of [...headings].reverse()) {
-    if (saysLater.test(heading) || /^(?:later|ideas?|future|parked)$/i.test(heading))
-      return 'later';
-    if (about.test(heading)) return 'about';
+    if (saysLater(heading) || laterAlone.test(heading)) return 'later';
+    if (about.test(heading) || ofDocument.test(heading)) return 'about';
     if (around.test(heading)) return 'around';
   }
   return 'work';

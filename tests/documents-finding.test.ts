@@ -6,7 +6,8 @@ import type { Block } from '../src/services/documents/read/shape.js';
 import { place, withoutNumber } from '../src/services/documents/sections.js';
 import { findAsked, splitSentences, type Asked } from '../src/services/documents/sentences.js';
 import { composeDraft, joinSame } from '../src/services/project-drafts/compose.js';
-import { betterPair, pairsOf } from '../src/services/project-drafts/asking.js';
+import { betterPair, pairsOf, prepareConflicts } from '../src/services/project-drafts/asking.js';
+import { isAgainst } from '../src/services/project-drafts/describe.js';
 import { planSprints } from '../src/services/project-drafts/sprints.js';
 import { readTaskList } from '../src/services/project-drafts/task-list.js';
 import type { Raw } from '../src/services/project-drafts/tickets.js';
@@ -94,16 +95,29 @@ describe('finding what documents ask for', () => {
     expect(asked.some((one) => says(one, key.injected!.text))).toBe(false);
   });
 
-  it('picks each planted contradiction for the model to look at', () => {
-    const asked = clinic.flatMap((document, index) => findAsked(document, index).asked);
-    // As in Kaj: only sentences that became a ticket are compared.
-    const used = asked.filter((one) => key.requirements.some(({ text }) => says(one, text)));
-    const pairs = pairsOf(used.map(({ text }) => text));
-    expect(pairs.length).toBeLessThanOrEqual(60);
-    for (const { between, about } of key.contradictions) {
-      const [a, b] = between.map((text) => used.findIndex((one) => says(one, text)));
-      const found = pairs.some((pair) => [pair.a, pair.b].sort().join() === [a, b].sort().join());
-      expect(found, about).toBe(true);
+  it('picks each planted contradiction for the model to look at', async () => {
+    const other = await Promise.all(
+      ['Requirements.md', 'Yard email.txt'].map((name) => load('builders', name)),
+    );
+    for (const [documents, wanted] of [
+      [clinic, key],
+      [other, await keyOf('builders')],
+    ] as const) {
+      const asked = documents.flatMap((document, index) => findAsked(document, index).asked);
+      const isUsed = (one: Asked) => wanted.requirements.some(({ text }) => says(one, text));
+      // As in Kaj: sentences that became a ticket, and then those that nothing was made of.
+      const used = asked.filter(isUsed);
+      const all = [...used, ...asked.filter((one) => !isUsed(one) && one.likely && !one.later)];
+      const pairs = pairsOf(
+        all.map(({ text }) => text),
+        used.length,
+      );
+      expect(pairs.length).toBeLessThanOrEqual(80);
+      for (const { between, about } of wanted.contradictions) {
+        const [a, b] = between.map((text) => all.findIndex((one) => says(one, text)));
+        const found = pairs.some((pair) => [pair.a, pair.b].sort().join() === [a, b].sort().join());
+        expect(found, about).toBe(true);
+      }
     }
   });
 
@@ -135,6 +149,49 @@ describe('finding what documents ask for', () => {
     expect(findAsked({ blocks }, 0).asked.map(({ text }) => text)).toEqual([
       'রোগী অনলাইনে বুক করতে পারবে।',
       'ক্লিনিকটি ২০০৯ সালে খোলা হয়।',
+    ]);
+  });
+
+  const section = (heading: string, ...items: string[]): Block[] => [
+    { kind: 'heading', level: 2, text: heading, page: null },
+    ...items.map((text): Block => ({ kind: 'item', depth: 0, text, page: null })),
+  ];
+  it.each([
+    ['7. Not in the first version', true],
+    ['Not yet in this release', true],
+    ['Not now', true],
+    ['What we won’t build', true],
+    ['Version 2', true],
+    ['Requirements for version 2', true],
+    // The version of the document.
+    ['Project brief, version 2', false],
+    ['Requirements document (version 2)', false],
+    ['The first version', false],
+  ])('reads “%s” as a heading about later: %s', (heading, later) => {
+    const placed = place([
+      { kind: 'heading', level: 1, text: 'Bike hire', page: null },
+      ...section(heading, 'Guided tours'),
+    ]);
+    expect(placed.map(({ section }) => section === 'later')).toEqual([later]);
+  });
+
+  it('knows which sentences the person should hear about when nothing is made of them', () => {
+    const { asked } = findAsked(
+      {
+        blocks: [
+          ...section('Payment', 'The deposit for an e-bike stays at €100.'),
+          {
+            kind: 'text',
+            text: 'The mood was good. It has not been decided who pays.',
+            page: null,
+          },
+        ],
+      },
+      0,
+    );
+    expect(asked.filter((one) => one.likely).map(({ text }) => text)).toEqual([
+      'The deposit for an e-bike stays at €100.',
+      'It has not been decided who pays.',
     ]);
   });
 
@@ -327,6 +384,111 @@ describe('the quotes beside a question', () => {
     expect(better('Can patients put themselves on it?', { a: 0, b: 2 })).toEqual({ a: 0, b: 2 });
     expect(better('What now?', { a: 0, b: 3 })).toEqual({ a: 0, b: 3 });
   });
+
+  it('aren’t replaced for one word more, which is chance', () => {
+    // From a real answer. "The internet is down" has the word "down".
+    const said = [
+      'The day list of every doctor can be printed, for the times when the internet is down.',
+      'When a place comes free, it is offered to the person at the top of the list.',
+      'When a visit is cancelled, everybody on the waiting list gets an SMS at the same moment.',
+    ];
+    const question = 'Does the waiting list go top-down or to everyone at once?';
+    expect(betterPair(question, { a: 1, b: 2 }, pairs.slice(0, 2), (n) => said[n]!)).toEqual({
+      a: 1,
+      b: 2,
+    });
+  });
+});
+
+describe('which statements are compared', () => {
+  const noAccount = 'Customers don’t need an account.';
+  const account =
+    'Everyone who books online has to create an account first, so that we can reach them.';
+  const alike = Array.from(
+    { length: 16 },
+    (_, n) => `Staff mark bike number ${n} as handed out in the list of the day.`,
+  );
+  const has = (pairs: { a: number; b: number }[], a: number, b: number) =>
+    pairs.some((pair) => pair.a === a && pair.b === b);
+
+  it('begins with the closest one to each, however little they share', () => {
+    const pairs = pairsOf([...alike, noAccount, account]);
+    expect(pairs).toHaveLength(80);
+    expect(has(pairs, 16, 17)).toBe(true);
+  });
+
+  it('includes one that became no ticket, but never two of them', () => {
+    const statements = [
+      'For an e-bike we hold a deposit of €150 on the card.',
+      'The deposit for an e-bike stays at €100.',
+      'The deposit for an e-bike stays as it is.',
+      'It looked expensive on the card.',
+    ];
+    const pairs = pairsOf(statements, 1);
+    expect(has(pairs, 0, 1)).toBe(true);
+    expect(has(pairs, 1, 2)).toBe(false);
+    // Too little in common with any ticket.
+    expect(has(pairs, 0, 3)).toBe(false);
+  });
+
+  const keep = (
+    statements: string[],
+    inTickets: number,
+    question: string,
+    a: number,
+    b: number,
+  ) => {
+    const prepared = prepareConflicts(statements, inTickets);
+    const { pairs } = JSON.parse(prepared.text) as { pairs: { a: number; b: number }[] };
+    return {
+      offered: pairs.some((pair) => pair.a === a && pair.b === b),
+      kept: prepared.keep({ conflicts: [{ a, b, question }] })!.length === 1,
+    };
+  };
+  it('keeps a contradiction that nobody asked about when the question is about both', () => {
+    // So many that are closer to each other that this pair has no place.
+    const crowd = [
+      ...alike,
+      noAccount,
+      'Customers need no account.',
+      account,
+      'Everyone who books online has to create an account.',
+    ];
+    const all = crowd.length;
+    expect(keep(crowd, all, 'Do customers need an account to book?', 17, 20)).toEqual({
+      offered: false,
+      kept: true,
+    });
+    // About neither or only one of them, it is a mistake in counting.
+    expect(keep(crowd, all, 'How long is a bike handed out?', 17, 20).kept).toBe(false);
+    expect(keep(crowd, all, 'Do customers need an account to book?', 1, 20).kept).toBe(false);
+  });
+
+  it('sends no more than fits, and the closest first', () => {
+    const long = Array.from({ length: 120 }, (_, n) => `Bike ${n} ${'is handed out '.repeat(40)}`);
+    const { text } = prepareConflicts([...long, noAccount, 'Customers don’t need any account.']);
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    expect(text).toContain('need any account');
+  });
+});
+
+describe('an answer', () => {
+  const sources = [
+    'Cancelling is free until 24 hours before the start.',
+    'Customers can cancel free of charge up to 48 hours before the start.',
+  ].map((text) => ({ document: 0, page: null, under: null, text }));
+
+  it.each([
+    ['Free up to 48 hours before', '24 hours before the start', true],
+    ['Free until 24 hours before', '24 hours before the start', false],
+    ['Free until 24 hours before', 'Twenty-four', false],
+    // Another number, or a number that nobody disputes.
+    ['Free up to 48 hours before', 'At any time', false],
+    ['Free up to 48 hours before', '12 hours', false],
+    ['Half of the price is kept', '24 hours', false],
+  ])('“%s” is against “%s”: %s', (text, answer, wanted) => {
+    expect(isAgainst(text, { sources }, answer)).toBe(wanted);
+  });
 });
 
 describe('what a model may say', () => {
@@ -383,6 +545,9 @@ describe('what documents say about finishing', () => {
     ['Developers never close their own tickets.', ['managers_finish']],
     ['All subtasks must be finished before a task is closed.', ['subtasks_first']],
     ['A ticket is done only when it was reviewed.', ['review_first']],
+    ['Nothing counts as finished until a second developer has reviewed it.', ['review_first']],
+    ['No feature is done before it was tested.', ['review_first']],
+    ['Nothing is charged until the order is finished and approved.', []],
     ['Patients can close the page when they are finished.', []],
     ['The team finishes the work in March.', []],
   ])('reads “%s”', (text, wanted) => {
