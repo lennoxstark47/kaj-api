@@ -48,6 +48,10 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
       S3_ENDPOINT: ${S3_ENDPOINT:-}
       ATTACHMENTS_DIR: ${ATTACHMENTS_DIR:-}
+      # CloudFront in front of the bucket. All three or none.
+      ATTACHMENTS_CDN_URL: ${ATTACHMENTS_CDN_URL:-}
+      ATTACHMENTS_CDN_KEY_ID: ${ATTACHMENTS_CDN_KEY_ID:-}
+      ATTACHMENTS_CDN_PRIVATE_KEY: ${ATTACHMENTS_CDN_PRIVATE_KEY:-}
       ATTACHMENTS_MAX_MB: ${ATTACHMENTS_MAX_MB:-}
       # Two in front: nginx, and Apache on the server. Before them comes the visitor's address.
       TRUST_PROXY: '2'

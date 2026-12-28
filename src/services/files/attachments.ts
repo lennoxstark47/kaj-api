@@ -11,14 +11,15 @@ import { findIssue } from '../issue-views.js';
 import { requirePermission } from '../permissions.js';
 import { findProject, type FoundProject } from '../projects.js';
 import { limits } from '../rate-limit.js';
-import { cleanName, endingOf, isAllowed, isImage, typeOf } from './kinds.js';
+import { fileCdn } from './cdn.js';
+import { cleanName, endingOf, isAllowed, isImage, sentAs, typeOf } from './kinds.js';
 import { mayDelete, partBytes, partsOf, showAttachment, type AttachmentRow } from './shown.js';
 import { fileStorage } from './storage.js';
 
 /*
  * Files on issues. The browser says what it wants to send, and then sends it in parts, which are kept
  * as they come. The first part shows whether the file is what its name says. With the last part the
- * file is ready, and only then does anyone else see it.
+ * file is put together, and only then does anyone else see it.
  *
  * Storage is slow and can't take part in a transaction, so it is never waited for inside one.
  */
@@ -31,8 +32,7 @@ const storageOrRefuse = () => {
   if (!storage) throw conflict('files_off', 'Files are not set up in Kaj yet. Ask your admin.');
   return storage;
 };
-const keyOf = (file: { workspaceId: string; id: string }, part: number) =>
-  `${file.workspaceId}/${file.id}/${part}`;
+const keyOf = (file: { workspaceId: string; id: string }) => `${file.workspaceId}/${file.id}`;
 
 function requireOpen(project: FoundProject, issue?: { archivedAt: Date | null }) {
   if (issue?.archivedAt || project.archivedAt) {
@@ -136,7 +136,26 @@ export async function receivePart(ctx: Ctx, id: string, part: number, bytes: Uin
       `This isn't really a .${endingOf(file.name)} file, so Kaj doesn't take it.`,
     );
   }
-  await storage.put(keyOf(file, part), bytes);
+  const key = keyOf(file);
+  const kept = sentAs(file.name, type);
+  let upload = file.upload;
+  if (parts === 1) await storage.put(key, bytes, kept);
+  else {
+    // Part 1 again begins again, because its answer was lost.
+    if (part === 1 || !upload) upload = { id: await storage.begin(key, kept), tags: [] };
+    const tags = upload.tags.slice(0, part - 1);
+    tags.push(await storage.part(key, upload.id, part, bytes));
+    upload = { ...upload, tags };
+    if (part === parts) {
+      try {
+        await storage.finish(key, upload.id, tags);
+      } catch (error) {
+        // The same part, sent twice, may have finished it a moment ago.
+        const now = await withWorkspace(ctx, (tx) => findAttachment(tx, ctx, id));
+        if (!now.file.readyAt) throw error;
+      }
+    }
+  }
 
   return withWorkspace(ctx, async (tx) => {
     const now = await findAttachment(tx, ctx, id, true);
@@ -147,7 +166,8 @@ export async function receivePart(ctx: Ctx, id: string, part: number, bytes: Uin
       .update(attachments)
       .set({
         type,
-        partsReceived: Math.max(part, now.file.partsReceived),
+        partsReceived: part,
+        upload: ready ? null : upload,
         ...(ready ? { readyAt: new Date() } : {}),
       })
       .where(eq(attachments.id, id))
@@ -196,26 +216,24 @@ export async function attachTo(
   for (const file of files) await recordFile(tx, ctx, file, 'added');
 }
 
-export async function readAttachment(ctx: Ctx, id: string) {
+export async function readAttachment(ctx: Ctx, id: string, download: boolean) {
   const file = await withWorkspace(ctx, async (tx) => {
     const { file, project } = await findAttachment(tx, ctx, id);
     requirePermission(ctx, 'project.view', project);
     return file;
   });
   if (!file.readyAt) throw notFound('This file');
+  const sent = sentAs(file.name, file.type);
+  const cdn = fileCdn();
   return {
     id: file.id,
-    name: file.name,
     bytes: file.bytes,
-    /** Only for a picture. A browser is never told what anything else is, so it can't run it. */
-    imageType: isImage(file.type) ? file.type : null,
-    /** One part at a time, so that a large file is never in memory as a whole. */
-    async *read() {
-      const storage = storageOrRefuse();
-      for (let part = 1; part <= partsOf(file.bytes); part += 1) {
-        yield await storage.read(keyOf(file, part));
-      }
-    },
+    type: sent.type,
+    disposition: download ? sent.download : sent.disposition,
+    // CloudFront sends a file as S3 keeps it. A picture is kept to be shown, so Kaj itself sends one
+    // that is to be saved.
+    address: cdn && !(download && isImage(file.type)) ? cdn.sign(keyOf(file)) : null,
+    read: () => storageOrRefuse().read(keyOf(file)),
   };
 }
 export type ReadableFile = Awaited<ReturnType<typeof readAttachment>>;
@@ -235,7 +253,7 @@ export async function removeAttachment(ctx: Ctx, id: string) {
   });
 }
 
-type Old = { id: string; workspace_id: string; bytes: number };
+type Old = { id: string; workspace_id: string };
 
 /**
  * Erases what was removed 30 days ago, and what never got onto an issue within 7 days. In every
@@ -246,9 +264,8 @@ export async function eraseOldFiles() {
   if (!storage) return 0;
   const { rows } = await database().execute<Old>(sql`select * from attachments_to_erase()`);
   for (const row of rows) {
-    for (let part = 1; part <= partsOf(row.bytes); part += 1) {
-      await storage.remove(keyOf({ workspaceId: row.workspace_id, id: row.id }, part));
-    }
+    // Parts that were never put together are erased by a rule of the bucket.
+    await storage.remove(keyOf({ workspaceId: row.workspace_id, id: row.id }));
     await database().execute(sql`select attachment_erased(${row.id})`);
   }
   return rows.length;

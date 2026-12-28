@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util';
 import { loadEnvFile } from './config.js';
 import { runMigrations } from './db/migrate.js';
+import { fileCdn } from './services/files/cdn.js';
 import { fileStorage, tryStorage } from './services/files/storage.js';
 import { newToken } from './services/secrets.js';
 import { createWorkspace, setWorkspaceSuspended } from './services/workspace-admin.js';
@@ -80,8 +81,10 @@ async function main() {
       const storage = fileStorage();
       if (!storage)
         throw new Error('S3_BUCKET and ATTACHMENTS_DIR are not set: attachments are off.');
-      await tryStorage(storage);
+      const cdn = fileCdn();
+      await tryStorage(storage, cdn);
       console.log('Kaj can write, read and delete files. Attachments work.');
+      if (cdn) console.log('CloudFront opens them with a signature, and refuses them without.');
       return;
     }
     default:

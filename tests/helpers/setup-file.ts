@@ -17,6 +17,7 @@ Object.assign(process.env, {
   LOG_LEVEL: 'silent',
   SMTP_URL: '',
   S3_BUCKET: '',
+  ATTACHMENTS_CDN_URL: '',
   ATTACHMENTS_DIR: join(inject('mailDir'), '..', 'files'),
   MAIL_FROM: '',
   GITHUB_APP_ID: '4242',

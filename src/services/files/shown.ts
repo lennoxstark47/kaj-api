@@ -7,8 +7,11 @@ import { isImage } from './kinds.js';
 
 export type AttachmentRow = typeof attachments.$inferSelect;
 
-/** Parts this small pass every server on the way: nginx in front of Kaj takes 5 MB at most. */
-export const partBytes = 4_000_000;
+/**
+ * 5 MB exactly, as computers count. nginx in front of Kaj takes no more, and S3 no less, apart from the
+ * last part.
+ */
+export const partBytes = 5 * 1024 * 1024;
 export const partsOf = (bytes: number) => Math.ceil(bytes / partBytes);
 
 export const mayDelete = (ctx: Ctx, project: ProjectAccess, file: AttachmentRow) =>

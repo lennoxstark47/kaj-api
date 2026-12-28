@@ -26949,7 +26949,7 @@
     },
     "/api/v1/w/{workspace}/attachments/{id}/file": {
       "get": {
-        "summary": "The attached file itself. Pictures can be shown, everything else is only saved",
+        "summary": "The attached file itself, or a redirect to where it can be opened for a few minutes. Pictures can be shown, everything else is only saved",
         "x-access": {
           "kind": "workspace",
           "permission": "project.view"

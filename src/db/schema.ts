@@ -1318,6 +1318,8 @@ export const attachments = pgTable(
     bytes: integer('bytes').notNull(),
     /** Parts come in order. With the last one, the file is ready. */
     partsReceived: integer('parts_received').notNull().default(0),
+    /** What the storage needs to put the parts together. Empty for a file in one part, and once it is ready. */
+    upload: jsonb('upload').$type<{ id: string; tags: string[] }>(),
     readyAt: at('ready_at'),
     removedAt: at('removed_at'),
     removedBy: uuid('removed_by'),

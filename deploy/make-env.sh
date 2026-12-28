@@ -65,6 +65,10 @@ S3_BUCKET=
 S3_REGION=
 S3_ACCESS_KEY_ID=
 S3_SECRET_ACCESS_KEY=
+# CloudFront in front of the bucket. All three or none.
+ATTACHMENTS_CDN_URL=
+ATTACHMENTS_CDN_KEY_ID=
+ATTACHMENTS_CDN_PRIVATE_KEY=
 # Or on this server, without S3: /var/lib/kaj/files
 ATTACHMENTS_DIR=
 

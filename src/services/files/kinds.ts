@@ -121,3 +121,17 @@ export function cleanName(name: string) {
   const kept = letters.slice(0, longest - ending.length - 2).join('');
   return `${kept.trimEnd()}…${ending && `.${ending}`}`;
 }
+
+/** Only a picture is shown. Whoever sends a file, Kaj or CloudFront, says the same about it. */
+export function sentAs(name: string, type: string | null) {
+  const encoded = encodeURIComponent(name).replace(
+    /['()*]/g,
+    (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  const plain = name.replace(/[^\x20-\x7e]|["\\%]/g, '_');
+  const download = `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`;
+  return isImage(type)
+    ? { type: type!, disposition: 'inline', download }
+    : // A browser is never told what anything else is, so it can't run it.
+      { type: 'application/octet-stream', disposition: download, download };
+}

@@ -74,25 +74,23 @@ async function receiveFile(req: Request, res: Response, most: number) {
  * are named for what they are, and everything else can only be saved.
  */
 async function sendAttachment(req: Request, res: Response, file: ReadableFile) {
-  const download = req.query.download !== undefined || !file.imageType;
-  if (download) res.attachment(file.name);
+  if (file.address) {
+    // The address is a key to this file for a few minutes, so nothing on the way may keep it.
+    return res.set('cache-control', 'no-store').redirect(302, file.address);
+  }
   res.set({
-    'content-type': file.imageType ?? 'application/octet-stream',
+    'content-type': file.type,
+    'content-disposition': file.disposition,
     'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
     // A browser may keep it, but asks each time, so that access can end at any moment.
     'cache-control': 'private, no-cache',
     etag: `"${file.id}"`,
   });
   if (req.fresh) return void res.status(304).end();
-  const parts = file.read();
   // Before anything is sent, so that a problem with the storage can still be told.
-  const first = await parts.next();
+  const bytes = await file.read();
   res.set('content-length', String(file.bytes));
-  const all = async function* () {
-    if (!first.done) yield first.value;
-    yield* parts;
-  };
-  await pipeline(Readable.from(all()), res);
+  await pipeline(Readable.from(bytes), res);
 }
 
 function handle(route: Route): RequestHandler {

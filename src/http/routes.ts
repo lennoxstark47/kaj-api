@@ -901,12 +901,13 @@ export const routes: Route[] = [
     '/attachments/:id/file',
     'project.view',
     {
-      summary: 'The attached file itself. Pictures can be shown, everything else is only saved',
+      summary:
+        'The attached file itself, or a redirect to where it can be opened for a few minutes. Pictures can be shown, everything else is only saved',
       params: idParam,
       query: c.attachmentQuery,
       attachment: true,
     },
-    ({ params }, ctx) => files.readAttachment(ctx, params.id),
+    ({ params, query }, ctx) => files.readAttachment(ctx, params.id, query.download !== undefined),
   ),
   workspaceRoute(
     'delete',

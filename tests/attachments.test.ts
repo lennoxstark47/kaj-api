@@ -1,10 +1,16 @@
-import { createHash } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { withoutFiles } from '../src/services/ai/text.js';
 import { eraseOldFiles } from '../src/services/files/attachments.js';
+import { cloudfront, useCdn } from '../src/services/files/cdn.js';
 import { cleanName, typeOf } from '../src/services/files/kinds.js';
 import { S3Error, s3Storage, signed } from '../src/services/files/s3.js';
 import { partBytes } from '../src/services/files/shown.js';
@@ -228,7 +234,13 @@ describe('opening a file', () => {
     const real = fileStorage()!;
     useStorage({
       ...real,
-      read: (key) => (key.endsWith('/2') ? Promise.reject(new S3Error('gone')) : real.read(key)),
+      read: () =>
+        Promise.resolve(
+          (async function* () {
+            yield await Promise.resolve(png(partBytes));
+            throw new S3Error('gone');
+          })(),
+        ),
     });
     await expect(open(id)).rejects.toThrow();
   });
@@ -296,7 +308,13 @@ describe('deleting a file', () => {
     const kept = new Map<string, Uint8Array>();
     const memory: Storage = {
       put: (key, bytes) => Promise.resolve(void kept.set(key, bytes)),
-      read: (key) => Promise.resolve(kept.get(key)!),
+      begin: () => Promise.resolve('one'),
+      part: (key, _upload, _number, bytes) => {
+        kept.set(key, bytes);
+        return Promise.resolve('mark');
+      },
+      finish: () => Promise.resolve(),
+      read: (key) => Promise.resolve([kept.get(key)!]),
       remove: (key) => Promise.resolve(void kept.delete(key)),
     };
     useStorage(memory);
@@ -397,65 +415,211 @@ describe('S3', () => {
     );
   });
 
+  type Kept = { bytes: Buffer; headers: IncomingHttpHeaders };
   let server: Server;
-  const seen: { method: string; url: string }[] = [];
-  const kept = new Map<string, Buffer>();
+  const seen: string[] = [];
+  const kept = new Map<string, Kept>();
+  const uploads = new Map<string, { headers: IncomingHttpHeaders; parts: Map<string, Buffer> }>();
   let failures = 0;
+  const fail = (res: ServerResponse, status: number, code: string) =>
+    res.writeHead(status).end(`<Error><Code>${code}</Code><Key>secret name</Key></Error>`);
+  /** Does what S3 does with the requests that Kaj sends, and is as strict about parts. */
   beforeAll(async () => {
     server = createServer((req, res) => {
       const all: Buffer[] = [];
       req.on('data', (chunk: Buffer) => all.push(chunk));
       req.on('end', () => {
-        seen.push({ method: req.method!, url: req.url! });
+        const body = Buffer.concat(all);
+        const url = new URL(req.url!, 'http://s3');
+        const query = Object.fromEntries(url.searchParams);
+        seen.push(`${req.method} ${Object.keys(query).join(' ')}`.trim());
         if (failures > 0) {
           failures -= 1;
           return res.writeHead(503).end();
         }
-        if (!req.headers.authorization?.includes(settings.keyId)) {
-          return res.writeHead(403).end('<Error><Code>AccessDenied</Code></Error>');
+        const { authorization, ...given } = req.headers;
+        const headers = Object.fromEntries(
+          /SignedHeaders=([^,]+)/
+            .exec(authorization!)![1]!
+            .split(';')
+            .filter((name) => !/^(?:host|x-amz-date|x-amz-content-sha256)$/.test(name))
+            .map((name) => [name, given[name] as string]),
+        );
+        const time = given['x-amz-date'] as string;
+        const at = time.replace(/(....)(..)(..T..)(..)(..Z)/, '$1-$2-$3:$4:$5');
+        const address = new URL(req.url!, `http://${given.host}`);
+        const again = signed(
+          settings,
+          { method: req.method!, url: address, body, headers },
+          new Date(at),
+        );
+        if (again.authorization !== authorization) return fail(res, 403, 'SignatureDoesNotMatch');
+        const key = url.pathname;
+        const upload = uploads.get(query.uploadId ?? '');
+        if (req.method === 'POST' && 'uploads' in query) {
+          const id = `up/load+${uploads.size}=`;
+          uploads.set(id, { headers: given, parts: new Map() });
+          return res.end(`<R><UploadId>${id}</UploadId></R>`);
         }
-        if (req.method === 'PUT') kept.set(req.url!, Buffer.concat(all));
-        if (req.method === 'DELETE') kept.delete(req.url!);
-        const file = kept.get(req.url!);
-        if (req.method === 'GET' && !file) {
-          return res
-            .writeHead(404)
-            .end('<Error><Code>NoSuchKey</Code><Key>secret name</Key></Error>');
+        if (query.uploadId && !upload) return fail(res, 404, 'NoSuchUpload');
+        if (upload && req.method === 'PUT') {
+          upload.parts.set(query.partNumber!, body);
+          return res.setHeader('etag', `"${query.partNumber}"`).end();
         }
-        res.writeHead(req.method === 'DELETE' ? 204 : 200).end(file);
+        if (upload) {
+          const tags = [...body.toString().matchAll(/<ETag>"(\d+)"<\/ETag>/g)].map((m) => m[1]!);
+          const parts = tags.map((tag) => upload.parts.get(tag)!);
+          // With a 200, as S3 may.
+          if (parts.slice(0, -1).some((part) => part.length < 5 * 1024 * 1024)) {
+            return res.end('<Error><Code>EntityTooSmall</Code></Error>');
+          }
+          kept.set(key, { bytes: Buffer.concat(parts), headers: upload.headers });
+          uploads.delete(query.uploadId!);
+          return res.end('<Done/>');
+        }
+        if (req.method === 'PUT') kept.set(key, { bytes: body, headers: given });
+        if (req.method === 'DELETE') kept.delete(key);
+        const file = kept.get(key);
+        if (req.method === 'GET' && !file) return fail(res, 404, 'NoSuchKey');
+        res.writeHead(req.method === 'DELETE' ? 204 : 200).end(file?.bytes);
       });
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   });
   afterAll(() => server.close());
-  const storage = (keyId = settings.keyId) =>
+  const storage = (secret = settings.secret) =>
     s3Storage({
       ...settings,
-      keyId,
+      secret,
       endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     });
+  const plain = { type: 'text/plain', disposition: 'attachment' };
 
   it('writes, reads and removes, and tries again after a hiccup', async () => {
     failures = 2;
     await tryStorage(storage());
-    expect(seen.map(({ method }) => method)).toEqual(['PUT', 'PUT', 'PUT', 'GET', 'DELETE']);
-    expect(seen[0]!.url).toMatch(/^\/kaj-files\/check\/[0-9a-f-]+\/1$/);
+    expect(seen).toEqual(['PUT', 'PUT', 'PUT', 'GET', 'DELETE']);
     expect(kept.size).toBe(0);
   });
 
   it('says what S3 answered, and nothing about the file', async () => {
-    await expect(storage().read('a/b/1')).rejects.toThrow(/^S3 answered 404 NoSuchKey$/);
-    await expect(storage('someone-else').put('a/b/1', png())).rejects.toThrow(
-      /^S3 answered 403 AccessDenied$/,
+    await expect(storage().read('a/b')).rejects.toThrow(/^S3 answered 404 NoSuchKey$/);
+    await expect(storage('another').put('a/b', png(), plain)).rejects.toThrow(
+      /^S3 answered 403 SignatureDoesNotMatch$/,
     );
   });
 
-  it('is the place for attachments once it is set', async () => {
+  it('notices a failure that S3 sends as a success', async () => {
+    const upload = await storage().begin('a/b', plain);
+    const tags = [
+      await storage().part('a/b', upload, 1, png(10)),
+      await storage().part('a/b', upload, 2, png(10)),
+    ];
+    await expect(storage().finish('a/b', upload, tags)).rejects.toThrow('EntityTooSmall');
+  });
+
+  it('keeps a large file as one, with what a browser may do with it', async () => {
     useStorage(storage());
-    const { id } = await attach('shot.png', png(partBytes + 9), (await newIssue()).key);
-    expect([...kept.keys()]).toEqual(
-      [1, 2].map((n) => `/kaj-files/${world.workspaceId}/${id}/${n}`),
+    const { key } = await newIssue();
+    const picture = png(2 * partBytes + 9);
+    const shot = await attach('shot.png', picture, key);
+    const page = await attach('পাতা "1".html', Buffer.from('<script>'), key);
+    const at = (id: string) => kept.get(`/kaj-files/${world.workspaceId}/${id}`)!;
+    expect(at(shot.id).bytes.equals(picture)).toBe(true);
+    expect(at(shot.id).headers).toMatchObject({
+      'content-type': 'image/png',
+      'content-disposition': 'inline',
+      'cache-control': 'max-age=31536000, immutable',
+    });
+    expect(at(page.id).headers['content-type']).toBe('application/octet-stream');
+    expect(at(page.id).headers['content-disposition']).toMatch(
+      /^attachment; .*filename\*=UTF-8''%/,
     );
-    expect((await open(id).expect(200)).body).toHaveLength(partBytes + 9);
+    expect(((await open(shot.id).expect(200)).body as Buffer).equals(picture)).toBe(true);
+  });
+
+  describe('with CloudFront', () => {
+    const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    let front: Server;
+    let opens: 'signed' | 'everyone' | 'nobody' = 'signed';
+    /** Checks a signature as CloudFront does, and reads from the same bucket. */
+    beforeAll(async () => {
+      front = createServer((req, res) => {
+        const url = new URL(req.url!, `http://${req.headers.host}`);
+        const query = Object.fromEntries(url.searchParams);
+        const address = `${url.origin}${url.pathname}`;
+        const policy = `{"Statement":[{"Resource":"${address}","Condition":{"DateLessThan":{"AWS:EpochTime":${query.Expires}}}}]}`;
+        const signature = (query.Signature ?? '').replace(
+          /[-_~]/g,
+          (sign) => ({ '-': '+', _: '=', '~': '/' })[sign]!,
+        );
+        const good =
+          query['Key-Pair-Id'] === 'K2EXAMPLE' &&
+          query['Hash-Algorithm'] === 'SHA256' &&
+          Number(query.Expires) * 1000 > Date.now() &&
+          verify('sha256', Buffer.from(policy), pair.publicKey, Buffer.from(signature, 'base64'));
+        const file = kept.get(`/kaj-files${url.pathname}`);
+        if (opens === 'nobody' || (opens === 'signed' && !good) || !file) {
+          return res.writeHead(403).end();
+        }
+        res.end(file.bytes);
+      });
+      await new Promise<void>((done) => front.listen(0, '127.0.0.1', done));
+    });
+    afterAll(() => front.close());
+    afterEach(() => {
+      useCdn(undefined);
+      opens = 'signed';
+    });
+    const cdn = () =>
+      cloudfront({
+        url: `http://127.0.0.1:${(front.address() as AddressInfo).port}`,
+        keyId: 'K2EXAMPLE',
+        key: pair.privateKey,
+      });
+
+    it('sends whoever may see a file to a signed address, and nobody else', async () => {
+      useStorage(storage());
+      useCdn(cdn());
+      const { key } = await newIssue();
+      const { id } = await attach('shot.png', png(), key);
+      const { headers } = await world.viewer.get(`${at(id)}/file`).expect(302);
+      expect(headers['cache-control']).toBe('no-store');
+      const address = headers.location as string;
+      expect(Buffer.from(await (await fetch(address)).arrayBuffer()).equals(png())).toBe(true);
+      expect((await fetch(address.split('?')[0]!)).status).toBe(403);
+      expect((await fetch(address.replace(id, id.replace(/^./, 'x')))).status).toBe(403);
+      const refused = await world.member.get(`${at(id)}/file`).expect(404);
+      expect(refused.headers.location).toBeUndefined();
+      await world.developer.delete(at(id)).expect(204);
+      await world.viewer.get(`${at(id)}/file`).expect(404);
+    });
+
+    it('still saves a picture under its name, and sends other files on', async () => {
+      useStorage(storage());
+      useCdn(cdn());
+      const { key } = await newIssue();
+      const shot = await attach('shot.png', png(), key);
+      const { headers } = await open(shot.id, '?download=1').expect(200);
+      expect(headers['content-disposition']).toContain('attachment; filename="shot.png"');
+      const brief = await attach('brief.pdf', Buffer.from('%PDF-1.7'), key);
+      await world.viewer.get(`${at(brief.id)}/file?download=1`).expect(302);
+    });
+
+    it('keeps an address for ten minutes, so that a browser finds its copy', () => {
+      const when = (time: string) => cdn().sign('a/b', new Date(`2026-12-29T${time}Z`));
+      expect(when('10:00:00')).toBe(when('10:09:59'));
+      expect(when('10:00:00')).not.toBe(when('10:10:00'));
+      const expires = Number(/Expires=(\d+)/.exec(when('10:09:59'))![1]);
+      expect(new Date(expires * 1000).toISOString()).toBe('2026-12-29T10:20:00.000Z');
+    });
+
+    it('is checked by the command, also that it refuses strangers', async () => {
+      await tryStorage(storage(), cdn());
+      opens = 'everyone';
+      await expect(tryStorage(storage(), cdn())).rejects.toThrow('without a signature');
+      opens = 'nobody';
+      await expect(tryStorage(storage(), cdn())).rejects.toThrow('CloudFront answered 403');
+    });
   });
 });

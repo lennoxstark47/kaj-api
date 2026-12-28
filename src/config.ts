@@ -31,6 +31,13 @@ const githubNames = [
 /** All of these, or none. */
 const s3Names = ['S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const;
 
+/** All of these, or none. Without them, files go through Kaj's server. */
+const cdnNames = [
+  'ATTACHMENTS_CDN_URL',
+  'ATTACHMENTS_CDN_KEY_ID',
+  'ATTACHMENTS_CDN_PRIVATE_KEY',
+] as const;
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -72,6 +79,10 @@ const schema = z
     /** Only for a server that isn't Amazon's, such as MinIO. */
     S3_ENDPOINT: optional(address),
     ATTACHMENTS_DIR: optional(z.string()),
+    /** A CloudFront distribution in front of the bucket, and the key that signs its addresses. */
+    ATTACHMENTS_CDN_URL: optional(address),
+    ATTACHMENTS_CDN_KEY_ID: optional(z.string().trim()),
+    ATTACHMENTS_CDN_PRIVATE_KEY: optional(privateKey),
     ATTACHMENTS_MAX_MB: z.preprocess(
       blankIsMissing,
       z.coerce.number().int().min(1).max(500).default(50),
@@ -88,6 +99,13 @@ const schema = z
     if (missingS3.length > 0 && missingS3.length < s3Names.length) {
       refuse(`${missingS3.join(', ')} must be set too, or none of the S3 settings`);
     }
+    const missingCdn = cdnNames.filter((name) => env[name] === undefined);
+    if (missingCdn.length > 0 && missingCdn.length < cdnNames.length) {
+      refuse(`${missingCdn.join(', ')} must be set too, or none of the ATTACHMENTS_CDN settings`);
+    }
+    if (env.ATTACHMENTS_CDN_URL && !env.S3_BUCKET) {
+      refuse('ATTACHMENTS_CDN_URL needs S3_BUCKET, because CloudFront reads from there');
+    }
     if (env.S3_BUCKET && env.ATTACHMENTS_DIR) {
       refuse('S3_BUCKET and ATTACHMENTS_DIR are both set. Files can only be kept in one place');
     }
@@ -97,6 +115,9 @@ const schema = z
       }
       if (!env.OPENROUTER_URL.startsWith('https://')) {
         refuse('OPENROUTER_URL must use https in production');
+      }
+      if (env.ATTACHMENTS_CDN_URL && !env.ATTACHMENTS_CDN_URL.startsWith('https://')) {
+        refuse('ATTACHMENTS_CDN_URL must use https in production');
       }
       if (!env.KAJ_URL.startsWith('https://')) refuse('KAJ_URL must use https in production');
       if (env.MAIL_OUTBOX_DIR) refuse('MAIL_OUTBOX_DIR cannot be used in production');
