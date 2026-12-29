@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { z } from 'zod';
 import type { projectDraft } from '../src/contract/index.js';
 import { countHeld } from '../src/services/documents/held.js';
@@ -595,6 +595,28 @@ describe('a draft with AI', () => {
     const draft = await draftFrom(world, { 'Brief.md': brief });
     expect(draft.problem).toBe('Something went wrong. Try again in a moment.');
     expect(seen).toHaveLength(1);
+  });
+
+  it('keeps what a draft ended with when it is opened at that very moment', async () => {
+    const world = await worldWithAi();
+    onDraftProblem(() => {});
+    // The draft fails at once, so its end and the opening often meet. Each one opened as it ended
+    // must still say why it failed, not that Kaj was restarted.
+    await asOwner(`update ai_settings set models = 'null' where workspace_id = $1`, [
+      world.workspaceId,
+    ]);
+    // More drafts than an hour allows, so the limit is out of the way.
+    const limit = vi.spyOn(limits.projectDrafts, 'check').mockImplementation(() => {});
+    onTestFinished(() => limit.mockRestore());
+    const problems = new Set<string>();
+    for (let round = 0; round < 25; round++) {
+      const files = await choose(world, { 'Brief.md': brief });
+      const { body } = await start(world, files).expect(201);
+      const path = `${paths(world)}/${(body as Draft).id}`;
+      await Promise.all(Array.from({ length: 12 }, () => world.member.get(path).expect(200)));
+      problems.add((await waitFor(world, (body as Draft).id)).problem!);
+    }
+    expect([...problems]).toEqual(['Something went wrong. Try again in a moment.']);
   });
 });
 
