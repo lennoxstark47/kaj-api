@@ -93,20 +93,24 @@ const mine = (ctx: Ctx) =>
   and(eq(projectDrafts.createdBy, ctx.userId), gt(projectDrafts.expiresAt, sql`now()`));
 
 async function find(tx: Tx, ctx: Ctx, id: string, lock = false): Promise<Row> {
+  // Asked before reading: a draft leaves `running` only after its end is saved, so one that was gone
+  // already can't still say "reading" unless Kaj was restarted. Asked after reading, a draft that
+  // ended in between would look restarted, and its end would be overwritten.
+  const wasRunning = running.has(id);
   const query = tx
     .select()
     .from(projectDrafts)
     .where(and(mine(ctx), eq(projectDrafts.id, id)));
   const [row] = await (lock ? query.for('update') : query);
   if (!row) throw notFound(what);
-  if (row.state !== 'reading' || running.has(row.id)) return row;
+  if (row.state !== 'reading' || wasRunning || running.has(row.id)) return row;
   // Whoever was writing it is gone, and so is the text.
   const [failed] = await tx
     .update(projectDrafts)
     .set({ state: 'failed', problem: restarted })
-    .where(eq(projectDrafts.id, id))
+    .where(and(eq(projectDrafts.id, id), eq(projectDrafts.state, 'reading')))
     .returning();
-  return failed!;
+  return failed ?? find(tx, ctx, id, lock);
 }
 
 export async function startDraft(ctx: Ctx, body: z.infer<typeof draftProjectBody>) {
@@ -231,6 +235,8 @@ const issuesKept = sql<number>`(
 
 export async function listDrafts(ctx: Ctx): Promise<z.input<typeof projectDraftSummary>[]> {
   requirePermission(ctx, 'project.create');
+  // Before reading, as in find(): a draft that ends meanwhile mustn't look restarted.
+  const wasRunning = new Set(running.keys());
   const rows = await withWorkspace(ctx, (tx) =>
     tx
       .select({
@@ -248,7 +254,10 @@ export async function listDrafts(ctx: Ctx): Promise<z.input<typeof projectDraftS
   );
   return rows.map((row) => ({
     ...row,
-    state: row.state === 'reading' && !running.has(row.id) ? 'failed' : row.state,
+    state:
+      row.state === 'reading' && !wasRunning.has(row.id) && !running.has(row.id)
+        ? 'failed'
+        : row.state,
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
   }));
