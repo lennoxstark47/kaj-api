@@ -280,3 +280,53 @@ describe('create_project', () => {
     ]);
   });
 });
+
+describe('what could be clearer in issues that Claude creates', () => {
+  const clear = 'Done when: the money is back.';
+  type Told = { could_be_clearer?: string[] }[];
+  const told = async (issues: object[]) =>
+    ((await create(issues)) as Told).map((issue) => issue.could_be_clearer);
+
+  it('comes with each one, and they are created all the same', async () => {
+    expect(
+      await told([
+        { title: 'Give people their money back when they cancel' },
+        { title: 'Refunds', description: 'Give people their money back when they cancel.' },
+        { title: 'Give people their money back', description: clear },
+        { title: 'Refunds', type: 'epic' },
+        {
+          title: 'Refunds in the shop and beyond',
+          description: `- Show the total\n- Send an email\n- Tell the shop\n\n${clear}`,
+        },
+      ]),
+    ).toEqual([
+      ['Describe what should happen'],
+      ['How will you know it’s finished?'],
+      undefined,
+      undefined,
+      ['This looks like 3 pieces of work: Show the total; Send an email; Tell the shop'],
+    ]);
+  });
+
+  it('leaves out splitting what is split in the same call', async () => {
+    const title = 'Refunds that were split already';
+    const description = `- Show the total\n- Send an email\n- Tell the shop\n\n${clear}`;
+    expect(
+      await told([
+        { title, description },
+        { title: 'Show the total', type: 'subtask', parent: title },
+      ]),
+    ).toEqual([undefined, undefined]);
+  });
+
+  it('is the same when the request is repeated, and nothing when the check is off', async () => {
+    const issues = [{ title: 'Give people their money back when they cancel' }];
+    const extra = { request_id: 'unclear' };
+    const first = await create(issues, extra);
+    expect(await create(issues, extra)).toEqual(first);
+    const path = `${world.base}/projects/MED`;
+    await world.manager.patch(path, { ticketCheck: false }).expect(200);
+    expect(await told(issues)).toEqual([undefined]);
+    await world.manager.patch(path, { ticketCheck: true }).expect(200);
+  });
+});

@@ -25,8 +25,17 @@ const projectPermissions = {
   'project.view': ['viewer', 'developer', 'manager'],
   'comment.create': ['viewer', 'developer', 'manager'],
   'issue.write': ['developer', 'manager'],
+  // Your own files come with writing issues. Those of others are for whoever runs the project.
+  'attachment.delete_any': ['manager'],
   // Pull requests and their commits. A viewer is often a client, and their titles aren't for them.
   'development.view': ['developer', 'manager'],
+  // Who could take an issue, from how others like it went. It tells about colleagues and pull requests.
+  'suggestion.view': ['developer', 'manager'],
+  // Anything that spends tokens. The workspace pays for it, and the text goes to a model.
+  'ai.use': ['developer', 'manager'],
+  // A card that moves by itself shouldn't be a mystery to those who work on it.
+  'automation.view': ['developer', 'manager'],
+  'automation.manage': ['manager'],
   'time.log_own': ['developer', 'manager'],
   // Developers only while the project shares time. visibleTime() then limits it by date (phase 5).
   'time.read_shared': ['developer:if-time-shared', 'manager'],
@@ -34,6 +43,8 @@ const projectPermissions = {
   'time.correct': ['manager'],
   'timesheet.decide': ['manager'],
   'sprint.manage': ['manager'],
+  // A move a restricted workflow keeps for project managers. Never a comparison of role names.
+  'issue.move_restricted': ['manager'],
   'report.view': ['manager'],
   'project.settings': ['manager'],
   'project.members': ['manager'],

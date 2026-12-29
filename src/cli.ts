@@ -2,6 +2,8 @@
 import { parseArgs } from 'node:util';
 import { loadEnvFile } from './config.js';
 import { runMigrations } from './db/migrate.js';
+import { fileCdn } from './services/files/cdn.js';
+import { fileStorage, tryStorage } from './services/files/storage.js';
 import { newToken } from './services/secrets.js';
 import { createWorkspace, setWorkspaceSuspended } from './services/workspace-admin.js';
 
@@ -10,6 +12,7 @@ const usage = `Usage:
   kaj workspace create --slug shebok --name "Shebok Health" --admin-email a@example.com --admin-name "Priya Sen" [--time-zone Asia/Dhaka]
   kaj workspace suspend --slug shebok
   kaj workspace resume --slug shebok
+  kaj files check
 
 workspace create reads the admin's password from KAJ_ADMIN_PASSWORD, or makes one and shows it once.`;
 
@@ -72,6 +75,16 @@ async function main() {
         throw new Error(`There is no workspace called ${slug}.`);
       }
       console.log(suspended ? `Suspended ${slug}. Its data is kept.` : `${slug} is open again.`);
+      return;
+    }
+    case 'files check': {
+      const storage = fileStorage();
+      if (!storage)
+        throw new Error('S3_BUCKET and ATTACHMENTS_DIR are not set: attachments are off.');
+      const cdn = fileCdn();
+      await tryStorage(storage, cdn);
+      console.log('Kaj can write, read and delete files. Attachments work.');
+      if (cdn) console.log('CloudFront opens them with a signature, and refuses them without.');
       return;
     }
     default:

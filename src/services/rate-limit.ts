@@ -63,6 +63,29 @@ export const limits = {
     minute,
     'Kaj allows 30 changes a minute. Wait a minute, then go on. One call can create or update up to 50 issues.',
   ),
+  /** For each person, in all their workspaces. Answers that Kaj remembers don't count. */
+  aiRequests: new RateLimit(
+    30,
+    60 * minute,
+    'You have asked AI 30 times in an hour. Try again later.',
+  ),
+  /** Files that are read, for each person. */
+  documents: new RateLimit(
+    100,
+    60 * minute,
+    'You have chosen 100 files in an hour. Try again later.',
+  ),
+  /** Files added to issues, for each person. */
+  attachments: new RateLimit(
+    300,
+    60 * minute,
+    'You have added 300 files in an hour. Try again later.',
+  ),
+  projectDrafts: new RateLimit(
+    10,
+    60 * minute,
+    'You have drafted 10 projects in an hour. Try again later.',
+  ),
 };
 
 export const clearLimits = () => Object.values(limits).forEach((limit) => limit.clear());

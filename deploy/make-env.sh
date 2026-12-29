@@ -60,6 +60,18 @@ GITHUB_CLIENT_SECRET=
 GITHUB_PRIVATE_KEY=
 GITHUB_WEBHOOK_SECRET=
 
+# Files on issues, in a private S3 bucket. All four or none. Steps: ATTACHMENTS.md
+S3_BUCKET=
+S3_REGION=
+S3_ACCESS_KEY_ID=
+S3_SECRET_ACCESS_KEY=
+# CloudFront in front of the bucket. All three or none.
+ATTACHMENTS_CDN_URL=
+ATTACHMENTS_CDN_KEY_ID=
+ATTACHMENTS_CDN_PRIVATE_KEY=
+# Or on this server, without S3: /var/lib/kaj/files
+ATTACHMENTS_DIR=
+
 END
 if [ "$what" = prod ]; then
   cat >> "$file.new" <<END

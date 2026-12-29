@@ -1,0 +1,463 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "document": "spec",
+      "text": "The system shall hold one record for each product, with its code, description, supplier, weight and units of sale.",
+      "summary": "Keep a record for each product",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R2",
+      "document": "spec",
+      "text": "Stock shall be recorded by depot and by bay, so that anyone can see where a product is as well as how much of it there is.",
+      "summary": "Record stock by depot and bay",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R3",
+      "document": "spec",
+      "text": "The system shall convert between the units in which a product is bought and sold, for example from a pallet of blocks to a single block.",
+      "summary": "Convert between buying and selling units",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R4",
+      "document": "spec",
+      "text": "Stock that is transferred between the two depots shall be shown as in transit until the receiving depot has booked it in.",
+      "summary": "Show transfers between depots as in transit",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R5",
+      "document": "spec",
+      "text": "When a product falls below its reorder level, the system shall alert the buyer by email.",
+      "summary": "Alert the buyer when stock is low",
+      "indirect": false,
+      "sameAs": [
+        "R36"
+      ]
+    },
+    {
+      "id": "R6",
+      "document": "spec",
+      "text": "Every manual correction to a stock figure shall record who made it, when, and the reason.",
+      "summary": "Record who corrected a stock figure, when and why",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R7",
+      "document": "spec",
+      "text": "Warehouse staff must be able to book in a supplier's delivery against its purchase order, including when only part of the order has arrived.",
+      "summary": "Book in full and part deliveries against a purchase order",
+      "indirect": false,
+      "sameAs": [
+        "R35"
+      ]
+    },
+    {
+      "id": "R8",
+      "document": "spec",
+      "text": "Cement, plaster and adhesives lose their strength with age, so for these products the batch number and the use-by date are captured at goods in as well.",
+      "summary": "Capture batch number and use-by date at goods in",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R9",
+      "document": "spec",
+      "text": "Damaged goods go into quarantine, where they still count as the company's property but cannot be sold or picked.",
+      "summary": "Hold damaged goods in quarantine",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R10",
+      "document": "spec",
+      "text": "Sales staff shall be able to enter an order, for collection or for delivery, while the customer is on the telephone or at the counter.",
+      "summary": "Enter orders for collection or delivery",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R11",
+      "document": "spec",
+      "text": "The order screen shall show the free stock at each depot, not only the physical stock.",
+      "summary": "Show free stock per depot on the order screen",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R12",
+      "document": "spec",
+      "text": "Stock reserved for a quotation shall be released automatically after 48 hours if the customer has not confirmed.",
+      "summary": "Release stock reserved for a quotation after 48 hours",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R13",
+      "document": "spec",
+      "text": "The system shall apply the prices agreed with the customer and fall back on the standard price where nothing has been agreed.",
+      "summary": "Apply customer prices, or the standard price",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R14",
+      "document": "spec",
+      "text": "The salesperson shall see the customer's credit limit and current balance, and an order that goes over the limit shall wait for approval by the office.",
+      "summary": "Show the customer's credit limit and balance",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R15",
+      "document": "spec",
+      "text": "The salesperson shall see the customer's credit limit and current balance, and an order that goes over the limit shall wait for approval by the office.",
+      "summary": "Hold orders over the credit limit for office approval",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R16",
+      "document": "spec",
+      "text": "Pick list for each order, sorted by bay",
+      "summary": "Pick list sorted by bay",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R17",
+      "document": "spec",
+      "text": "Barcode scan of every item picked, with a warning if it is the wrong product",
+      "summary": "Scan picked items and warn about the wrong product",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R18",
+      "document": "spec",
+      "text": "Load sheet for each lorry, last drop loaded first",
+      "summary": "Load sheet per lorry in reverse drop order",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R19",
+      "document": "spec",
+      "text": "For this the planner needs a day view in which orders can be assigned to a lorry and a driver and put in the order of the drops.",
+      "summary": "Day view for planning delivery runs",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R20",
+      "document": "spec",
+      "text": "Drivers see the run for the day on a phone, with the address, the contact person and the goods for each drop.",
+      "summary": "Show drivers their run on a phone",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R21",
+      "document": "spec",
+      "text": "Much of the area has poor mobile coverage, so the driver app must keep working without a signal and send its updates when the connection returns.",
+      "summary": "Driver app works offline and syncs later",
+      "indirect": false,
+      "sameAs": [
+        "R43"
+      ]
+    },
+    {
+      "id": "R22",
+      "document": "spec",
+      "text": "The customer's signature is required for every delivery and is captured on the driver's phone before the goods are left.",
+      "summary": "Capture the customer's signature on delivery",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R23",
+      "document": "spec",
+      "text": "A text message when the driver sets off for their address would answer most of these calls.",
+      "summary": "Text the customer when the driver sets off",
+      "indirect": true,
+      "sameAs": []
+    },
+    {
+      "id": "R24",
+      "document": "spec",
+      "text": "F1 Purchase orders sent to the supplier by email as a PDF Buyer Must",
+      "summary": "Email purchase orders to suppliers as PDF",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R25",
+      "document": "spec",
+      "text": "F2 Invoice created from the quantities delivered, not the quantities ordered Office Must",
+      "summary": "Create invoices from delivered quantities",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R26",
+      "document": "spec",
+      "text": "F3 Credit note for returned or damaged goods, linked to the original invoice Office Must",
+      "summary": "Credit notes linked to the original invoice",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R27",
+      "document": "spec",
+      "text": "F4 Nightly export of invoices and credit notes to Ledgerline Office Must",
+      "summary": "Nightly export to Ledgerline",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R28",
+      "document": "spec",
+      "text": "Stock value per depot at month end",
+      "summary": "Report: stock value per depot at month end",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R29",
+      "document": "spec",
+      "text": "Products with no sales in the past 90 days",
+      "summary": "Report: products with no sales in 90 days",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R30",
+      "document": "spec",
+      "text": "Failed deliveries by week, with the reason",
+      "summary": "Report: failed deliveries by week with reason",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R31",
+      "document": "spec",
+      "text": "With one shared login on the counter computer, nobody can say today who changed a figure, and that has to end.",
+      "summary": "Give each member of staff their own login",
+      "indirect": true,
+      "sameAs": []
+    },
+    {
+      "id": "R32",
+      "document": "spec",
+      "text": "Cost prices and margins must be visible only to the directors, the buyer and the office.",
+      "summary": "Restrict who can see cost prices and margins",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R33",
+      "document": "spec",
+      "text": "It must therefore be possible to restore the system from the previous night's backup within four working hours.",
+      "summary": "Restore from the nightly backup within four hours",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R34",
+      "document": "email",
+      "text": "When a picker can't find something on the list, sales need to know there and then, not when the customer is stood at the gate.",
+      "summary": "Tell sales at once when an item can't be picked",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R35",
+      "document": "email",
+      "text": "We have to be able to book in a delivery against the purchase order when only part of it has arrived.",
+      "summary": "Book in part deliveries against a purchase order",
+      "indirect": false,
+      "sameAs": [
+        "R7"
+      ]
+    },
+    {
+      "id": "R36",
+      "document": "email",
+      "text": "The system has to alert the buyer when a product drops below its reorder level, because Marcus can't buy what he doesn't know about.",
+      "summary": "Alert the buyer when stock is low",
+      "indirect": false,
+      "sameAs": [
+        "R5"
+      ]
+    },
+    {
+      "id": "R37",
+      "document": "email",
+      "text": "The lads wear gloves from October to April and I'm not having them take them off forty times a morning to hit a button the size of a grain of rice.",
+      "summary": "Make the handheld screens usable with gloves",
+      "indirect": true,
+      "sameAs": []
+    },
+    {
+      "id": "R38",
+      "document": "email",
+      "text": "It's all \"grey sevens\" and \"the good flashing\", and if they can't type that in and find it they'll just shout across the yard like they do now.",
+      "summary": "Find products by their everyday names",
+      "indirect": true,
+      "sameAs": []
+    },
+    {
+      "id": "R39",
+      "document": "email",
+      "text": "If I cut three metres off a 4.8, the piece that's left is still stock, and I want it in there as a length we can sell.",
+      "summary": "Keep timber offcuts in stock as sellable lengths",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R40",
+      "document": "email",
+      "text": "Anything we order in for one particular customer needs that customer's name on it in the system so nobody else can sell it.",
+      "summary": "Tie specially ordered goods to one customer",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R41",
+      "document": "email",
+      "text": "If we've quoted for something, the stock has to stay held for a full week before it goes back on sale.",
+      "summary": "Hold quoted stock for a full week",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R42",
+      "document": "email",
+      "text": "I'd much rather count a few bays at a time while we carry on trading.",
+      "summary": "Count stock a few bays at a time while trading",
+      "indirect": true,
+      "sameAs": []
+    },
+    {
+      "id": "R43",
+      "document": "email",
+      "text": "The driver app has to keep working without a signal and send everything through when it gets one back.",
+      "summary": "Driver app works offline and syncs later",
+      "indirect": false,
+      "sameAs": [
+        "R21"
+      ]
+    },
+    {
+      "id": "R44",
+      "document": "email",
+      "text": "A photo of the goods where we left them is enough proof, the drivers shouldn't have to go hunting for somebody to sign.",
+      "summary": "Accept a photo as proof of delivery, without a signature",
+      "indirect": false,
+      "sameAs": []
+    },
+    {
+      "id": "R45",
+      "document": "email",
+      "text": "All of that is in Colm's head, and Colm retires in two years.",
+      "summary": "Store access notes for each site and show them to drivers",
+      "indirect": true,
+      "sameAs": []
+    },
+    {
+      "id": "R46",
+      "document": "email",
+      "text": "I want it to add up the weight while the load is being planned and warn us if the lorry is over its limit.",
+      "summary": "Add up load weight and warn when over the limit",
+      "indirect": false,
+      "sameAs": []
+    }
+  ],
+  "contradictions": [
+    {
+      "between": [
+        "Stock reserved for a quotation shall be released automatically after 48 hours if the customer has not confirmed.",
+        "If we've quoted for something, the stock has to stay held for a full week before it goes back on sale."
+      ],
+      "about": "How long stock stays reserved for a quotation: 48 hours or a full week"
+    },
+    {
+      "between": [
+        "The customer's signature is required for every delivery and is captured on the driver's phone before the goods are left.",
+        "A photo of the goods where we left them is enough proof, the drivers shouldn't have to go hunting for somebody to sign."
+      ],
+      "about": "Proof of delivery: signature always required, or a photo is enough"
+    }
+  ],
+  "later": [
+    {
+      "document": "spec",
+      "text": "Online ordering by customers is not part of this project.",
+      "about": "Customers ordering online"
+    },
+    {
+      "document": "spec",
+      "text": "Automatic route planning, in which the system works out the best order of the drops, is left for a later phase.",
+      "about": "Automatic route planning"
+    },
+    {
+      "document": "email",
+      "text": "The forklift checks and servicing, I know I went on about that at the workshop, but leave it until the rest is up and running.",
+      "about": "Forklift checks and servicing records"
+    }
+  ],
+  "deadline": {
+    "document": "spec",
+    "text": "The first version is to be in daily use at both depots by Monday 6 September 2027, before the autumn roofing season begins."
+  },
+  "notRequirements": [
+    {
+      "document": "spec",
+      "text": "To promise stock to a customer, a salesperson must first ring the yard and wait for somebody to walk to the bay and look."
+    },
+    {
+      "document": "spec",
+      "text": "Goods that have been sold but not yet collected must be marked with a red tag, and the tags fall off in wet weather."
+    },
+    {
+      "document": "spec",
+      "text": "Comments on this draft should reach Ines Calloway within ten working days of the date above."
+    },
+    {
+      "document": "spec",
+      "text": "Failed deliveries should halve within six months of the start."
+    },
+    {
+      "document": "spec",
+      "text": "The supplier of Ledgerline must confirm the import format before work on the export can start."
+    },
+    {
+      "document": "spec",
+      "text": "Each depot must release one experienced person for about two days a week during testing."
+    },
+    {
+      "document": "spec",
+      "text": "Ruth Tolland must approve the final version before it goes out to suppliers."
+    },
+    {
+      "document": "email",
+      "text": "You should come and stand by the gate at half six one morning and see how long you keep hold of your clipboard."
+    },
+    {
+      "document": "email",
+      "text": "Somebody needs to ring the plasterboard people about their paperwork as well, but that's a job for Marcus, not for a computer."
+    },
+    {
+      "document": "email",
+      "text": "Ruth says the whole thing has to pay for itself in two years, but that's Ruth's department."
+    }
+  ]
+}

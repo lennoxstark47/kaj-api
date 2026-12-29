@@ -4,6 +4,12 @@ import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 
+/** One place asks OpenRouter, so that every request has its limits. See docs/11-ai.md. */
+const onlyAi = {
+  group: ['**/ai/openrouter', '**/ai/openrouter.js'],
+  message: 'Use askModel in services/ai/ask.ts. Only services/ai/ may call OpenRouter.',
+};
+
 export default tseslint.config(
   { ignores: ['dist/', 'coverage/', 'node_modules/', 'src/db/migrations/'] },
   js.configs.recommended,
@@ -24,6 +30,21 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.ts'],
+    ignores: ['src/services/ai/**', 'src/config.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [onlyAi] }],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            ":matches(Literal[value=/openrouter\\.ai/i], TemplateElement[value.raw=/openrouter\\.ai/i], Identifier[name='OPENROUTER_URL'])",
+          message: onlyAi.message,
+        },
+      ],
+    },
+  },
+  {
     // Routes and tools translate input and output. Only services and db/ may touch the database.
     files: ['src/**/*.ts'],
     ignores: ['src/services/**', 'src/db/**', 'src/server.ts', 'src/cli.ts'],
@@ -35,6 +56,7 @@ export default tseslint.config(
             { name: 'pg', message: 'Use a service. Only services/ and db/ use the database.' },
           ],
           patterns: [
+            onlyAi,
             {
               group: ['drizzle-orm', 'drizzle-orm/*', '**/db/*', '**/db'],
               message: 'Use a service. Only services/ and db/ use the database.',

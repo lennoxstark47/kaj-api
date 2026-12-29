@@ -4,14 +4,20 @@ import { connect, disconnect } from './db/client.js';
 import { assertPoliciesApply } from './db/safety.js';
 import { createApp } from './http/app.js';
 import { log, safeError } from './http/log.js';
+import { forgetOldAnswers } from './services/ai/answers.js';
+import { readCatalogue } from './services/ai/catalogue.js';
+import { forgetOldRuns } from './services/automation/log.js';
+import { eraseOldFiles, mostFileBytes } from './services/files/attachments.js';
 import { everyHour } from './services/hourly.js';
 import { forgetOldMessages } from './services/github/receive.js';
 import { askForMissedMessages } from './services/github/missed.js';
+import { planPastTries } from './services/github/past-tries.js';
 import { readOldAgain } from './services/github/pull-requests.js';
 import { githubSettings } from './services/github/settings.js';
 import { jobKinds } from './services/job-kinds.js';
 import { removeFinishedJobs, startWorker } from './services/jobs.js';
 import { canSendMail } from './services/mail.js';
+import { forgetOldDrafts, onDraftProblem } from './services/project-drafts/drafts.js';
 import { fillAllDays } from './services/sprint-days.js';
 
 export async function startServer() {
@@ -20,10 +26,18 @@ export async function startServer() {
   if (!canSendMail()) {
     log.warn('SMTP_URL is not set: people who forget their password cannot reset it.');
   }
+  if (mostFileBytes() === null) {
+    log.warn('S3_BUCKET and ATTACHMENTS_DIR are not set: people cannot attach files to issues.');
+  }
   const app = createApp();
   const failed = (what: string) => (error: unknown) => log.error(safeError(error), what);
   const stopHourly = [
     everyHour(fillAllDays, failed('could not save the daily sprint figures')),
+    everyHour(forgetOldRuns, failed('could not forget what rules did 90 days ago')),
+    everyHour(forgetOldAnswers, failed('could not forget what AI answered 30 days ago')),
+    everyHour(forgetOldDrafts, failed('could not forget drafts of projects after 7 days')),
+    everyHour(eraseOldFiles, failed('could not erase old attachments')),
+    everyHour(readCatalogue, failed('could not read the list of AI models')),
     everyHour(removeFinishedJobs, failed('could not remove finished jobs')),
   ];
   if (githubSettings()) {
@@ -31,8 +45,10 @@ export async function startServer() {
       everyHour(forgetOldMessages, failed('could not forget old GitHub messages')),
       everyHour(askForMissedMessages, failed('could not ask GitHub for missed messages')),
       everyHour(readOldAgain, failed('could not plan to read GitHub again')),
+      everyHour(planPastTries, failed('could not plan to read earlier results on GitHub')),
     );
   }
+  onDraftProblem(failed('could not draft a project'));
   const stopWorker = startWorker(jobKinds, (error, job) =>
     log.error({ ...safeError(error), job }, 'a job went wrong'),
   );

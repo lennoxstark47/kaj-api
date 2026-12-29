@@ -27,6 +27,33 @@ beforeAll(async () => {
        values ($1, $2, $3, '2026-12-14', 'submitted')`,
       [world.workspaceId, world.projectId, world.manager.id],
     );
+    await asOwner(
+      `insert into workflow_transitions (workspace_id, project_id, from_status_id, to_status_id)
+       select $1, $2, null, id from statuses where project_id = $2 order by position limit 1`,
+      [world.workspaceId, world.projectId],
+    );
+    await asOwner(
+      `with rule as (
+         insert into automation_rules
+           (workspace_id, project_id, name, position, trigger, conditions, actions, enabled, acts_for)
+         values ($1, $2, 'A rule', 0, '{"kind":"comment"}', '[]', '[]', false, $3) returning id)
+       insert into automation_runs
+         (workspace_id, rule_id, issue_id, event_id, chain_id, step, result, details)
+       select $1, rule.id, i.id, gen_random_uuid(), gen_random_uuid(), 1, 'nothing',
+         '{"start":{"kind":"comment"},"why":"already"}' from rule, issues i
+       where i.project_id = $2 limit 1`,
+      [world.workspaceId, world.projectId, world.manager.id],
+    );
+    await asOwner(
+      `insert into project_drafts (workspace_id, created_by, name, key, state, problem, expires_at)
+       values ($1, $2, 'Clinic booking', 'CLN', 'failed', 'Try again', now() + interval '7 days')`,
+      [world.workspaceId, world.manager.id],
+    );
+    await asOwner(
+      `insert into attachments (workspace_id, project_id, issue_id, added_by, name, type, bytes, parts_received, ready_at)
+       select $1, $2, id, $3, 'notes.txt', 'text/plain', 5, 1, now() from issues where project_id = $2 limit 1`,
+      [world.workspaceId, world.projectId, world.manager.id],
+    );
     // Finished, so that the worker in tests/jobs.test.ts leaves it alone.
     await asOwner(
       `insert into jobs (workspace_id, kind, payload, finished_at) values ($1, 'test.none', '{}', now())`,
@@ -50,6 +77,9 @@ beforeAll(async () => {
        written as (
          insert into pull_request_commits (workspace_id, pull_request_id, position, sha, message, author, committed_at)
          select $1, id, 0, 'abc', 'First', 'priya-sen', now() from pull),
+       tried as (
+         insert into pull_request_tries (workspace_id, pull_request_id, commit, result, happened_at)
+         select $1, id, 'abc', 'passed', now() from pull),
        linked as (
          insert into issue_pull_requests (workspace_id, issue_id, pull_request_id)
          select $1, i.id, pull.id from pull, issues i where i.workspace_id = $1 limit 1)
@@ -63,10 +93,20 @@ beforeAll(async () => {
         world.projectId,
       ],
     );
+    // Not expired, or the clean-up that another test runs at the same time would take them.
+    await asOwner(
+      `with settings as (insert into ai_settings (workspace_id) values ($1)),
+       request as (
+         insert into ai_requests (workspace_id, user_id, job, model, cost, result)
+         values ($1, $2, 'write', 'a/model', 0.0001, 'done'))
+       insert into ai_answers (workspace_id, fingerprint, job, answer, expires_at)
+       values ($1, 'abc', 'write', '{}', now() + interval '1 hour')`,
+      [world.workspaceId, world.admin.id],
+    );
     const token = await newAccessToken(world.manager, world);
     await asOwner(
       `insert into request_keys (workspace_id, access_token_id, key, response, expires_at)
-       values ($1, $2, 'one', '{}', now())`,
+       values ($1, $2, 'one', '{}', now() + interval '1 hour')`,
       [world.workspaceId, token.id],
     );
   }
@@ -81,6 +121,7 @@ const tenantTables = [
   'memberships',
   'invitations',
   'projects',
+  'project_drafts',
   'project_members',
   'board_columns',
   'statuses',
@@ -88,6 +129,7 @@ const tenantTables = [
   'issues',
   'issue_labels',
   'comments',
+  'attachments',
   'activity',
   'access_tokens',
   'request_keys',
@@ -95,14 +137,21 @@ const tenantTables = [
   'sprint_days',
   'time_entries',
   'timesheets',
+  'workflow_transitions',
   'jobs',
   'github_installations',
   'github_repositories',
   'project_repositories',
   'pull_requests',
   'pull_request_commits',
+  'pull_request_tries',
   'issue_pull_requests',
   'github_sign_ins',
+  'automation_rules',
+  'automation_runs',
+  'ai_settings',
+  'ai_requests',
+  'ai_answers',
 ];
 
 /** The database's own message. Drizzle wraps it. */

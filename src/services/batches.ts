@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { IssueType, priority } from '../contract/index.js';
 import { withWorkspace, type Tx } from '../db/client.js';
-import { activity, projects, users } from '../db/schema.js';
+import { activity, automationRules, projects, users } from '../db/schema.js';
 import { commentIn } from './comments.js';
 import type { Ctx } from './context.js';
 import { AppError, conflict, invalid } from './errors.js';
@@ -148,12 +148,14 @@ async function lastChange(tx: Tx, issueId: string) {
     .select({
       by: users.name,
       token: activity.accessTokenId,
+      rule: automationRules.name,
       action: activity.action,
       field: activity.field,
       newValue: activity.newValue,
     })
     .from(activity)
     .innerJoin(users, eq(users.id, activity.actorId))
+    .leftJoin(automationRules, eq(automationRules.id, activity.automationRuleId))
     .where(
       and(
         eq(activity.issueId, issueId),
@@ -162,7 +164,12 @@ async function lastChange(tx: Tx, issueId: string) {
     )
     .orderBy(desc(activity.createdAt), sql`${activity.field} = 'status' desc nulls last`)
     .limit(1);
-  const who = last!.token ? `Claude for ${last!.by}` : last!.by;
+  // Only someone who may change the issue gets here, and they may see rules too.
+  const who = last!.token
+    ? `Claude for ${last!.by}`
+    : last!.rule
+      ? `Rule '${last!.rule}', for ${last!.by},`
+      : last!.by;
   if (last!.field === 'status') return `${who} moved it to ${(last!.newValue as Name).name}.`;
   if (last!.field) return `${who} changed its ${fieldNames[last!.field] ?? last!.field}.`;
   return `${who} ${last!.action.slice('issue.'.length)} it.`;

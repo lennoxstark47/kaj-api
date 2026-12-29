@@ -4,7 +4,7 @@ The server for Kaj, a small Jira-like project tracker. Node, Express, Drizzle an
 
 ## Start
 
-You need Node 22 or later. Keep `kaj-api` and `kaj-web` side by side in one folder.
+You need Node 22.18 or later. Keep `kaj-api` and `kaj-web` side by side in one folder.
 
 ```sh
 cd kaj-api && npm install
@@ -35,6 +35,7 @@ Emails are written to `.outbox` instead of being sent. Look there for invitation
 | `npm run dev`         | The API alone, using `.env`                                               |
 | `npm run openapi`     | Rewrites `openapi.json`. Then run `npm run api:types` in `kaj-web`        |
 | `npm run db:generate` | Writes a migration after a change to `src/db/schema.ts`                   |
+| `npm run ai:compare`  | Asks AI models the same questions and counts right answers. Costs a cent  |
 | `npm run kaj`         | Lists the commands that create, suspend and resume a workspace            |
 
 ## Connect Claude Code
@@ -49,7 +50,7 @@ The tools are described in `docs/02-mcp-server.md`.
 
 ## Run it in production
 
-[deploy/DEPLOY.md](deploy/DEPLOY.md) leads to the guides for development (branch `dev`) and production (branch `prod`) on a server with Docker, step by step. The web app goes on S3 and CloudFront: see `deploy/CLOUDFRONT.md` in `kaj-web`.
+[deploy/DEPLOY.md](deploy/DEPLOY.md) leads to the guides for development (branch `dev`) and production (branch `prod`) on a server with Docker, step by step. The web app goes on S3 and CloudFront: see `deploy/CLOUDFRONT.md` in `kaj-web`. Where attached files are kept, and how to back them up: [deploy/ATTACHMENTS.md](deploy/ATTACHMENTS.md).
 
 GitHub Actions checks every pull request and deploys pushes to `dev` and `prod`: [deploy/PIPELINE.md](deploy/PIPELINE.md).
 

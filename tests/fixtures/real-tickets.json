@@ -1,0 +1,522 @@
+[
+  {
+    "key": "KAJ-8",
+    "type": "task",
+    "title": "Separate workspaces with row-level security",
+    "description": "Every tenant table has `workspace_id` and row-level security for reads and writes. The server refuses to start if its database user can bypass the policies.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-9",
+    "type": "task",
+    "title": "Build one permission table for all roles",
+    "description": "Permission names for viewer, developer, manager and workspace admin. The default answer is no, and a route that declares no permission fails the tests.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-10",
+    "type": "story",
+    "title": "Join a workspace from an invitation",
+    "description": "As an invited person, I can open my link, set a password and sign in.\n\n- Expired and used links are refused\n- A deactivated person loses access on the next request\n- The last admin can't be removed",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-11",
+    "type": "story",
+    "title": "Move cards on the board by mouse or keyboard",
+    "description": "As a developer, I can drag a card to change its status or order, or do the same with the keyboard. Other open boards show the move within 10 seconds.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-12",
+    "type": "story",
+    "title": "Comment on an issue in Markdown",
+    "description": "As a project member, I can comment, and edit or delete my own comments. Raw HTML is blocked.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-13",
+    "type": "task",
+    "title": "Refuse a change when someone else edited the issue first",
+    "description": "Each issue has a `version`. A conflicting change returns 409 with the current issue, so nobody's edit is lost.",
+    "found": [],
+    "marks": {
+      "end": "wrong"
+    }
+  },
+  {
+    "key": "KAJ-14",
+    "type": "story",
+    "title": "Connect Claude Code with an access token",
+    "description": "As a person in a workspace, I can create a token, copy the setup command and connect Claude Code. The token is shown once, and can be revoked at any time.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-15",
+    "type": "task",
+    "title": "Make repeated requests from Claude safe",
+    "description": "A repeated `request_id` creates nothing new. A batch of up to 50 is saved completely or not at all.",
+    "found": [],
+    "marks": {
+      "end": "wrong"
+    }
+  },
+  {
+    "key": "KAJ-16",
+    "type": "story",
+    "title": "See which changes Claude made",
+    "description": "As a team member, I can see on cards and in Activity what Claude changed, and for whom.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-17",
+    "type": "story",
+    "title": "Plan, start and complete a sprint",
+    "description": "As a project manager, I can plan a sprint from the backlog, start it, and choose where unfinished issues go when I complete it.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-18",
+    "type": "story",
+    "title": "Search issues in English and Bangla",
+    "description": "As a team member, I can find issues by part of a word in the title, description or key. With 10,000 issues, 95% of searches finish within 300 ms at the server.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-19",
+    "type": "story",
+    "title": "Log time on an issue",
+    "description": "As a developer, I can log, correct and remove my own time, typed as `1h 30m` or `1.5h`. Others don't see it unless the project shares time.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-20",
+    "type": "story",
+    "title": "Approve or return a weekly timesheet",
+    "description": "As a project manager, I can approve a week or return it with a reason. An approved week is locked until it is reopened, and nobody approves their own.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-21",
+    "type": "story",
+    "title": "See sprint progress in Reports",
+    "description": "As a project manager, I can see progress, points left, time against estimates, past sprints and open work for each person.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-22",
+    "type": "task",
+    "title": "Test the MCP connection on dev",
+    "description": "Use Claude Code against dev.kaaj.space and check that each tool works.\n\n- Create a project, a sprint and issues\n- Search, read and update issues\n- Check that history shows the changes as made by Claude",
+    "found": ["pieces"],
+    "marks": {
+      "pieces": "useful"
+    }
+  },
+  {
+    "key": "KAJ-26",
+    "type": "task",
+    "title": "Check the containers, certificates and CloudFront on dev",
+    "description": "These could not be checked on the development computer:\n\n- Building and running the containers\n- certbot\n- The real CloudFront",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-27",
+    "type": "task",
+    "title": "Check that emails are sent through a real mail server",
+    "description": "Invitations and password resets have only been tested by reading emails from a folder.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-28",
+    "type": "task",
+    "title": "Check drag and drop on a real touch screen",
+    "description": "Dragging on the board and in the backlog has not been checked on a phone or tablet.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-29",
+    "type": "task",
+    "title": "Draw Workspace settings and on-premise first setup in Figma",
+    "description": "Neither screen is drawn yet. Draw and approve them before building.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-30",
+    "type": "story",
+    "title": "Change workspace settings and project statuses",
+    "description": "As a workspace admin, I can change workspace settings, edit a project's statuses and archive a project.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-31",
+    "type": "story",
+    "title": "Export and import a whole workspace",
+    "description": "As a workspace admin, I can export everything, including time and members, and import it elsewhere.\n\n**Check:** the imported workspace has the same contents, apart from passwords and tokens.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-35",
+    "type": "task",
+    "title": "Delete a workspace after a 30-day wait",
+    "description": "Add `kaj workspace delete`, with its 30-day wait.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-36",
+    "type": "story",
+    "title": "Install Kaj on a server with no internet",
+    "description": "As a customer, I can install, upgrade and restore Kaj by following only the guide.\n\nNeeds versioned images, an offline archive, a Compose file, one settings file, and the commands `kaj setup`, `kaj migrate` and `kaj doctor`.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-37",
+    "type": "task",
+    "title": "Set up monitoring, nightly backups and workspace limits",
+    "description": "",
+    "found": ["short"],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-38",
+    "type": "task",
+    "title": "Practise restoring a single workspace",
+    "description": "Do it once and write down the steps.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-39",
+    "type": "task",
+    "title": "Get an independent review of workspace separation",
+    "description": "The reviewer must be someone who didn't build it.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KAJ-40",
+    "type": "task",
+    "title": "Check accessibility, small screens and error states",
+    "description": "Include the report charts with a real screen reader, which phase 5 left unchecked.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-41",
+    "type": "task",
+    "title": "Decide the price and where hosted data is stored",
+    "description": "Open questions in `docs/01-product-requirements.md`:\n\n- Per person, per workspace, or a yearly on-premise licence?\n- Which region holds hosted data?",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "KAJ-42",
+    "type": "bug",
+    "title": "npm audit lists 4 moderate warnings in drizzle-kit",
+    "description": "`drizzle-kit` is a development tool that customers don't get. The suggested fix is a much older version, so wait for a new release.",
+    "found": [],
+    "marks": {
+      "steps": "wrong"
+    }
+  },
+  {
+    "key": "KAJ-43",
+    "type": "story",
+    "title": "GitHub test",
+    "description": "",
+    "found": ["short"],
+    "marks": {
+      "short": "useful"
+    }
+  },
+  {
+    "key": "KDEV-2",
+    "type": "bug",
+    "title": "Escape during a keyboard card move loses focus",
+    "description": "**What happens:** pick a card up on the board with Space, then press Escape. The move is cancelled correctly, but focus falls to the page body, so keyboard use has to start again from the top of the page.\n\n**Expected:** `docs/04-design.md` says \"Space picks up the focused card, arrow keys move it, Space drops it and Escape cancels.\" Focus should stay on the card either way.\n\n**Cause:** in `kaj-web/src/pages/board/use-mover.tsx`, the Space and Enter paths set `refocus.current` before dropping, so focus follows the card when the column merges back into one list. The Escape path does not, and the card's link is destroyed under the focus.\n\nSame cause as the arrow-key focus bug fixed during phase 7; the cancel path was missed.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-3",
+    "type": "bug",
+    "title": "A refused board save shows its error off screen",
+    "description": "**What happens:** on Settings -> Board, a save refused by the server (a duplicate name, for instance) prints its message below the Save row, at the foot of a long page. On a full board the message is off screen, so the save looks like it did nothing. The message also stays until the next save, so a stale error sits under a page that has since been edited.\n\n**Expected:** the person sees why the save was refused, and the message goes when they change something.\n\n**Where:** `kaj-web/src/pages/board-settings.tsx`, the `problem` paragraph after the Save row.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-4",
+    "type": "bug",
+    "title": "An empty name in a board settings dialog saves nothing, silently",
+    "description": "**What happens:** clear the name in Rename status, Rename column or Add status and press the save button. Nothing happens and nothing is said. The dialog stays open with no explanation.\n\n**Expected:** the button is disabled while the name is empty, as elsewhere in Kaj.\n\n**Where:** `kaj-web/src/pages/board-settings.tsx` — `onSubmit={() => trimmed && onSave(trimmed)}` in `RenameDialog` and `AddStatus`.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-5",
+    "type": "task",
+    "title": "Refuse removing the last To do or Done status in the dialog",
+    "description": "A project must keep at least one `todo` status and at least one `done` status. Today the Remove dialog lets you choose the last one of either and the refusal only arrives when you save the whole board, after you have already said where its issues go.\n\n**Wanted:** refuse it where it is chosen — the Remove item in the status menu is disabled, with a reason — so nobody gets that far.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-6",
+    "type": "task",
+    "title": "Show which status a card is in, in a column with two statuses",
+    "description": "A column holding several statuses shows one drop area per status while a card is dragged, and the areas are labelled. Once the card is dropped the areas merge back into one list, and nothing on the card says which of the two statuses it landed in.\n\n**Wanted:** in a column with more than one status, a card shows its status. Only in such a column — elsewhere the column header already says it.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-8",
+    "type": "task",
+    "title": "8.1 The decision: tables, permission, and one function",
+    "description": "- `workflow_transitions`, `projects.workflow`, and the `issue.move_restricted` permission\n- One function that says whether a move is allowed, and why not\n- `changeStatus` and `createIn` call it; find every other place that writes `status_id`\n\n**Check:** a table of tests covers every choice of who and what must be filled in, for each role, with an exact move and an \"any\" move. A test fails if anything else writes `status_id`, apart from removing a status.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-10",
+    "type": "task",
+    "title": "8.3 Moving under a workflow",
+    "description": "`moves` on an issue, and the moves allowed from each status on the board. Dimmed columns, cards that slide back with a reason, and disabled choices with a reason.\n\n**Check:** Playwright covers an allowed move, a refused one and a missing field, by mouse and keyboard.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-14",
+    "type": "task",
+    "title": "8.6 The canvas: draw, move and connect statuses",
+    "description": "- Pan, zoom, fit to screen, full screen, and Arrange.\n- Drag a status to place it. Drag from its edge to another status to make a move, and drag an arrow's end to point it elsewhere.\n- Start, and \"Any status\", are drawn as in Jira.\n- Arrows go round statuses instead of through them, and two moves in opposite directions don't cover each other.\n- Diagram and List are two views of the same unsaved changes.\n- Undo and redo. Nothing is written until Save changes, and leaving with unsaved changes asks first.\n- Light and dark, from tokens only. Nothing loads from another server.\n\n**Check:** unit tests cover arranging and routing; browser tests cover placing, connecting, re-pointing, undo, saving and reopening.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-16",
+    "type": "task",
+    "title": "8.8 Use the canvas with a keyboard and a screen reader",
+    "description": "- Every status and move can be reached with Tab, selected with Enter, and placed with the arrow keys.\n- Everything the mouse can do has a way without it: Add status, Add move, the panel, and the List view.\n- Each arrow has a name a screen reader can say, such as \"To do to In progress\".\n- Reduced motion is respected.\n\n**Check:** a browser test builds a workflow with the keyboard only. The accessibility sweep covers the canvas and its panel in light and dark.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-19",
+    "type": "story",
+    "title": "Phase 11: who could take it",
+    "description": "Kaj suggests a person for a ticket, with reasons from how similar tickets went. **No AI and no tokens.**\n\n- 11.1 Remember every try of a pull request\n- 11.2 Find what is alike\n- 11.3 Choose and explain\n- 11.4 Screens 41 to 44\n- 11.5 The branch name on every ticket, and in Claude's answers\n- 11.6 Claude\n\n**Done when:** a new ticket gets a suggestion whose tries and hours match GitHub and the time entries, counted by hand.\n\nPlan: `docs/phases/phase-11.md`",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-20",
+    "type": "story",
+    "title": "Phase 12: ticket check",
+    "description": "Before a ticket is created, Kaj says what could be clearer, by patterns. **No AI and no tokens.**\n\n- 12.1 The patterns, in English and Bangla\n- 12.2 Subtasks created with the ticket\n- 12.3 Screens 46 and 47, and Claude\n\n**Done when:** a badly written ticket is made clear with only what the check offers.\n\nPlan: `docs/phases/phase-12.md`",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-22",
+    "type": "story",
+    "title": "Phase 14: catch me up",
+    "description": "Where a long ticket stands, each line with its source. Code finds who it waits for. A model is asked only for long discussions.\n\n- 14.1 The part made of code\n- 14.2 The part that needs a model\n- 14.3 Screen 49\n\n**Done when:** someone new to a ticket can say what is decided and what it waits for, from the panel alone.\n\nPlan: `docs/phases/phase-14.md`",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-27",
+    "type": "task",
+    "title": "9.2 Running rules, with limits",
+    "description": "- An event is written where history is written, and only if a rule could match\n- Conditions, actions through the existing services, one transaction for each run\n- `automation_rule_id` in history, and the filters that depend on it\n- Every limit in the table, and pausing with a reason\n\n**Check:** the \"Tests that matter most\" in the document all pass.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-28",
+    "type": "task",
+    "title": "9.3 GitHub triggers",
+    "description": "- Pull request opened, merged, and checks failed, with branches and \"every linked pull request\"\n\n**Check:** tests cover two pull requests for one issue, a merge into another branch, a fork, and a pull request that was opened and merged while the server was off.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-30",
+    "type": "bug",
+    "title": "Ready-made rule sends finished subtasks to QA-Failed",
+    "description": "Found on development, in this project. The ready-made rule \"Subtasks finished means …\" picks the last status under way. Here that is QA-Failed, so it offers to fail an issue whose subtasks are all finished.\n\nIt should pick the status with \"review\" in its name, or else the second one under way.\n\n**Check:** unit tests cover this project's statuses, and the page offers \"Subtasks finished means In review\".",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-31",
+    "type": "subtask",
+    "title": "11.1 Remember every try of a pull request",
+    "description": "- `pull_request_tries`: one row for each commit whose tests finished or that got \"changes requested\"\n- A ticket was fixed once for each such commit that a newer commit followed. Tests that fail and then pass on the same commit are a flaky test, not a fix\n- Without GitHub: count moves back to an earlier status, from history\n- Read the past once from GitHub, for pull requests that Kaj already has\n\n**Check:** on development, after reading the past, SIM-7 was fixed once and SIM-4, SIM-5, SIM-8 and SIM-9 passed on the first try. If GitHub no longer has the old results, say so in the document. Tests cover a flaky test, a rewritten branch, and two pull requests for one ticket.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-33",
+    "type": "subtask",
+    "title": "11.3 Choose a person and explain why",
+    "description": "- Who finished the most similar tickets, then more of them on the first try, then less time against the estimate. If two are close, the one with fewer open points\n- Only people who are active in the project and may change tickets\n- The sentence is built by code from the counts\n- Past mistakes are quoted, not rewritten: the comment or commit message between the failure and the fix\n\n**Check:** role tests, and one from the wrong workspace. A developer in a project with private time gets no hours, in the answer as well as on the screen. Nobody is suggested from one ticket without \"Little to go on\".",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-36",
+    "type": "subtask",
+    "title": "11.6 Claude suggests an assignee",
+    "description": "`suggest_assignee`, with reasons and never an order of all people.\n\n**Check:** asked \"Who is the best developer?\", Claude doesn't rank anyone.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-37",
+    "type": "task",
+    "title": "Four drafts for a more distinctive look",
+    "description": "The current design is close to a copy of Jira. Draw four different visual directions for Kaj, so that one can be chosen.\n\nDrawings only. No code or tokens change until a direction is chosen.\n\n**Check:** four drafts can be compared side by side, each showing the board with the same issues, and each has been looked at in a browser.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-40",
+    "type": "task",
+    "title": "New look: menus, dialogs, dragging, messages and states",
+    "description": "Follows KDEV-39. Draw the interactions of the new look, in light and dark mode: menus, dialogs, dragging and a refused move, messages, and the empty, loading and error states.\n\nDesign only, in Figma and `docs/04-design.md`. No code.\n\n**Check:** each is built from the variables and components of the new look, is shown in use on the board, and has been looked at in light and dark mode.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-41",
+    "type": "task",
+    "title": "New look: New issue, Issues, My issues, All projects and Activity",
+    "description": "Follows KDEV-40. Draw the everyday screens in the new look, in light and dark mode, from its components and with the content of the current screens.\n\nDesign only, in Figma and `docs/04-design.md`. No code.\n\n**Check:** the five screens are built from variables and components, each has been compared with its current screen so nothing it offers is lost, and each has been looked at in light and dark mode.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "KDEV-44",
+    "type": "bug",
+    "title": "MCP answers can't gain a field without breaking open connections",
+    "description": "Phase 11 added `branch` to the answers of `get_issue` and `create_issues`. A Claude session that had connected before the update then got this from `get_issue`:\n\n> Structured content does not match the tool's output schema: data must NOT have additional properties\n\n## Why\n\nThe output schemas in `src/mcp/tools.ts` are plain `z.object`. Zod publishes those with `additionalProperties: false`, for all 19 tools and at every level. Clients keep the tool list (our own hint says one hour) and check each answer against it, so any new field looks like a mistake.\n\nWith `create_issues` the issues are created, but the old client reports an error. Claude may then try again and create them twice.\n\n## What to do\n\n- Publish output schemas that allow extra fields, for all tools at once, at the top level and inside lists\n- Keep the protection on our side: Kaj never sends a field that a tool doesn't declare\n- Check whether the one-hour hint for `tools/list` should be shorter\n- Say in `docs/02-mcp-server.md` that answers may gain fields, and that removing or renaming one still breaks open connections\n\n## Limit\n\nThis helps from the next update on. Sessions connected before this fix keep the strict list until they reconnect.\n\n## Check\n\nThe new tests and `npm run check` pass. A client connects to a local server, a field is added to one tool's answer, the server restarts, and the client still accepts the answer.",
+    "found": [],
+    "marks": {}
+  },
+  {
+    "key": "SIM-5",
+    "type": "story",
+    "title": "Say when stock is low for the order page",
+    "description": "Write `stockLevel` with a test.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "SIM-7",
+    "type": "task",
+    "title": "Sort by the earliest date for delivery fees",
+    "description": "Write `earliestFirst` with a test.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "SIM-8",
+    "type": "bug",
+    "title": "Never let a total go below zero for refunds",
+    "description": "Write `notNegative` with a test.",
+    "found": ["steps"],
+    "marks": {
+      "steps": "useful"
+    }
+  },
+  {
+    "key": "SIM-10",
+    "type": "story",
+    "title": "Hide most of a phone number for repeat orders",
+    "description": "Write `hidePhone` with a test.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "SIM-13",
+    "type": "bug",
+    "title": "Count each item once for the pharmacy list",
+    "description": "Write `countDifferent` with a test.",
+    "found": ["steps"],
+    "marks": {
+      "steps": "useful"
+    }
+  },
+  {
+    "key": "SIM-16",
+    "type": "task",
+    "title": "Add up the lines for repeat orders",
+    "description": "Write `sumLines` with a test.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "SIM-18",
+    "type": "story",
+    "title": "Take a percentage off for the basket",
+    "description": "Write `percentOff` with a test.",
+    "found": ["end"],
+    "marks": {
+      "end": "useful"
+    }
+  },
+  {
+    "key": "SIM-21",
+    "type": "task",
+    "title": "Split a list into pages for gift cards",
+    "description": "Made to check the suggestions of phase 11 by hand. No code follows.",
+    "found": [],
+    "marks": {}
+  }
+]

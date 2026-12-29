@@ -93,7 +93,16 @@ const version = z.int().min(1);
 export const createIssueBody = issueFields
   .partial()
   .required({ type: true, title: true })
-  .extend({ project: z.string().trim().max(10) });
+  .extend({
+    project: z.string().trim().max(10),
+    /** Created with it, in this order. All of them are created, or nothing is. */
+    subtasks: z
+      .array(z.object({ title: issueTitle }))
+      .max(20, 'Use 20 subtasks or fewer')
+      .optional(),
+    /** Files that were added while it was being written. */
+    attachments: z.array(id).max(100, 'Add 100 files or fewer').optional(),
+  });
 export const updateIssueBody = issueFields
   .partial()
   .extend({ version })
@@ -172,6 +181,54 @@ export const startSprintBody = z.object({ startsOn: calendarDay, endsOn: calenda
 export const completeSprintBody = z.object({
   moveUnfinishedTo: z.union([z.literal('backlog'), id], 'Choose where unfinished issues go'),
 });
+/** An issue that exists, or one that is being written. An epic is taken by nobody. */
+export const suggestionsBody = z.union(
+  [
+    z.strictObject({ issue: issueKey }),
+    z.strictObject({
+      title: issueTitle,
+      type: issueType.exclude(['epic']),
+      parent: issueKey.nullable().optional(),
+      labels: issueFields.shape.labels.optional(),
+    }),
+  ],
+  'Send an issue, or a title and a type',
+);
+/** Which list: a sprint, or empty for the backlog. */
+export const backlogSuggestionsBody = z.object({ sprintId: id.nullable() });
+const findingKind = z.enum(['steps', 'end', 'pieces', 'vague', 'short']);
+/** The text of an issue that is being written. */
+export const ticketCheckBody = z.object({
+  type: issueType,
+  title: issueTitle,
+  description: longText(50_000).default(''),
+  /** What the person doesn't want to hear about this one again. */
+  dismissed: z.array(findingKind).max(20).default([]),
+});
+/** What a model should draft from the text: when it is done, or which pieces of work are in it. */
+export const writeForMeBody = ticketCheckBody
+  .omit({ dismissed: true })
+  .extend({ want: z.enum(['end', 'pieces']) });
+const aiModel = z.string().max(100);
+export const updateAiSettingsBody = z
+  .object({
+    enabled: z.boolean(),
+    /** Can be replaced or taken away, but never read back. */
+    key: z
+      .string()
+      .trim()
+      .min(20, 'Enter the whole key')
+      .max(300, 'This is too long for a key')
+      .regex(/^[\x21-\x7e]+$/, 'A key has no spaces')
+      .nullable(),
+    first: aiModel,
+    second: aiModel,
+    monthlyLimitCents: z
+      .int('Enter an amount in cents')
+      .min(0, 'Enter 0 or more')
+      .max(100_000, 'Enter $1,000 or less'),
+  })
+  .partial();
 export const boardQuery = z.object({
   /** Separated by commas. Epics and subtasks are left out unless asked for. */
   types: z
@@ -181,7 +238,7 @@ export const boardQuery = z.object({
     .pipe(z.array(issueType)),
 });
 export const projectActivityQuery = z.object({
-  by: z.enum(['everyone', 'people', 'claude', 'github']).default('everyone'),
+  by: z.enum(['everyone', 'people', 'claude', 'github', 'rule']).default('everyone'),
   change: z
     .enum(['any', 'created', 'status', 'details', 'comments', 'archived', 'time'])
     .default('any'),
@@ -251,6 +308,54 @@ export const createProjectBody = z.object({
     .toUpperCase()
     .regex(/^[A-Z][A-Z0-9]{1,9}$/, 'Use 2 to 10 letters or numbers, starting with a letter'),
 });
+const partIds = z.array(z.string().max(40)).max(1000).default([]);
+/** What the person decided about a draft. Anything it doesn't name is as Kaj drafted it. */
+export const draftChoices = z.object({
+  /** Sprints, epics and parts of the workflow aren't made without what is in them, so only these are ticked. */
+  unticked: partIds,
+  /** What was left out, and is wanted after all. */
+  added: partIds,
+  /** Questions that need no answer. */
+  dismissed: partIds,
+  answers: z
+    .record(
+      z.string().max(40),
+      z.string().trim().min(1, 'Write an answer').max(1000).refine(storable),
+    )
+    .default({}),
+});
+const draftOptions = z.object({
+  sprintWeeks: z.int().min(1, 'Use 1 to 4 weeks').max(4, 'Use 1 to 4 weeks'),
+  startsOn: workDay,
+  /** The most that Kaj plans into one sprint. */
+  sprintPoints: z.int().min(8, 'Use 8 points or more').max(200, 'Use 200 points or fewer'),
+  /** Without it, everything is in the backlog. */
+  sprints: z.boolean().default(true),
+  workflow: z.boolean().default(true),
+});
+export const draftProjectBody = createProjectBody.extend(draftOptions.shape).extend({
+  /** Files that were read within the last hour, in the order that counts. */
+  files: z.array(id).min(1, 'Choose at least one file').max(10, 'Choose 10 files at most'),
+});
+/** With another name or key if the one of the draft is taken by now. */
+export const createDraftedBody = draftChoices.extend(createProjectBody.partial().shape);
+/** A file as it is, with its name in the header x-kaj-file-name. */
+export const documentUpload = z.object({
+  name: z.string().trim().min(1, 'The name of the file is missing').max(255).refine(storable),
+  bytes: z.instanceof(Uint8Array),
+});
+export const newAttachmentBody = z.object({
+  name: z.string().min(1, 'The name of the file is missing').max(1000).refine(storable),
+  bytes: z.int().min(1, 'This file is empty'),
+  /** Empty while the issue is still being written. createIssueBody then names the file. */
+  issue: issueKey.nullable(),
+});
+/** One part of a file, as it is. */
+export const attachmentPart = z.object({ bytes: z.instanceof(Uint8Array) });
+export const attachmentQuery = z.object({
+  /** To save it. Without this, a picture can be shown in a page. */
+  download: z.literal('1').optional(),
+});
 export const updateProjectBody = z
   .object({
     name: projectName,
@@ -258,13 +363,20 @@ export const updateProjectBody = z
     /** Whether everyone who can log time sees each other's, from now on. */
     timeShared: z.boolean(),
     timesheetApproval: z.boolean(),
+    /** Whether Kaj says what could be clearer in a new issue. */
+    ticketCheck: z.boolean(),
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Send something to change');
 export const projectMemberBody = z.object({ role: projectRole });
 
 /* The board's shape: statuses, the columns that show them, and where removed issues go. */
-const boardName = z.string().trim().min(1, 'Enter a name').max(40, 'Use 40 characters or fewer');
+const boardName = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name')
+  .max(40, 'Use 40 characters or fewer')
+  .refine(storable, 'Remove the hidden character');
 const cardLimit = z.int().min(1, 'Use 1 or more').max(999, 'Use 999 or fewer').nullable();
 /** A place in the statuses sent with it, so a status that doesn't exist yet can be pointed at. */
 const statusPlace = z.int().min(0);
@@ -320,6 +432,8 @@ export const boardSettings = z.object({
       columnId: id.nullable(),
       /** Issues in it, archived ones included. */
       issues: z.int(),
+      /** Rules that are on and use it. They pause if it is removed. */
+      rules: z.array(z.string()),
     }),
   ),
   columns: z.array(
@@ -328,6 +442,278 @@ export const boardSettings = z.object({
       name: z.string(),
       minCards: z.int().nullable(),
       maxCards: z.int().nullable(),
+    }),
+  ),
+});
+/* Automation: when one thing happens, if all conditions are true, do these actions in order. */
+
+/** An exact branch, or a beginning followed by a star, such as "release/*". Empty for any branch. */
+const branchPattern = z
+  .string()
+  .trim()
+  .min(1, 'Enter a branch, or leave it out')
+  .max(200, 'Use 200 characters or fewer')
+  .refine((text) => /^[^*\s]+\*?$|^\*$/.test(text), 'Use a branch such as main or release/*')
+  .refine(storable, 'Remove the hidden character')
+  .nullable()
+  .default(null);
+export const ruleField = z.enum([
+  'assignee',
+  'priority',
+  'points',
+  'estimate',
+  'due',
+  'labels',
+  'sprint',
+  'epic',
+  'type',
+]);
+export const ruleTrigger = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('created') }),
+  /** Empty for any status. */
+  z.strictObject({
+    kind: z.literal('status'),
+    from: id.nullable().default(null),
+    to: id.nullable().default(null),
+  }),
+  z.strictObject({ kind: z.literal('field'), field: ruleField }),
+  z.strictObject({ kind: z.literal('comment') }),
+  z.strictObject({ kind: z.literal('subtasks') }),
+  z.strictObject({ kind: z.literal('pull_opened'), branch: branchPattern }),
+  z.strictObject({
+    kind: z.literal('pull_merged'),
+    branch: branchPattern,
+    /** Wait until every linked pull request is merged or closed. */
+    every: z.boolean().default(true),
+  }),
+  z.strictObject({ kind: z.literal('checks_failed') }),
+]);
+const isOrNot = z.enum(['is', 'is_not']);
+/** An id, or null for "is empty". Only "is" goes with empty. */
+const idOrEmpty = id.nullable();
+export const ruleCondition = z
+  .discriminatedUnion('field', [
+    z.strictObject({ field: z.literal('type'), is: isOrNot, value: issueType }),
+    z.strictObject({ field: z.literal('status'), is: isOrNot, value: id }),
+    z.strictObject({ field: z.literal('category'), is: isOrNot, value: statusCategory }),
+    z.strictObject({ field: z.literal('priority'), is: isOrNot, value: priority }),
+    z.strictObject({ field: z.literal('assignee'), is: isOrNot, value: idOrEmpty }),
+    z.strictObject({ field: z.literal('label'), is: isOrNot, value: idOrEmpty }),
+    z.strictObject({ field: z.literal('epic'), is: isOrNot, value: idOrEmpty }),
+    z.strictObject({ field: z.literal('sprint'), is: isOrNot, value: z.literal('active') }),
+  ])
+  .refine(
+    (condition) => condition.value !== null || condition.is === 'is',
+    'Choose a value for "is not"',
+  );
+export const ruleAction = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('status'), statusId: id }),
+  /** A person by id, the reporter, or nobody. */
+  z.strictObject({
+    kind: z.literal('assign'),
+    to: z.union([z.literal('reporter'), z.literal('nobody'), id], 'Choose who to assign'),
+  }),
+  z.strictObject({ kind: z.literal('priority'), priority }),
+  z.strictObject({ kind: z.literal('add_label'), labelId: id }),
+  z.strictObject({ kind: z.literal('remove_label'), labelId: id }),
+  z.strictObject({ kind: z.literal('sprint'), to: z.enum(['active', 'backlog']) }),
+  /** {issue} becomes its key, and {pull request} the number of the one that started the rule. */
+  z.strictObject({
+    kind: z.literal('comment'),
+    body: longText(2_000).refine((text) => text.trim() !== '', 'Write the comment'),
+  }),
+]);
+const ruleShape = {
+  name: z
+    .string()
+    .overwrite((text) => text.replace(/\s+/g, ' ').trim())
+    .min(1, 'Enter a name')
+    .max(80, 'Use 80 characters or fewer')
+    .refine(storable, 'Remove the hidden character'),
+  trigger: ruleTrigger,
+  conditions: z.array(ruleCondition).max(5, 'Use 5 conditions or fewer'),
+  actions: z.array(ruleAction).min(1, 'Choose what the rule does').max(5, 'Use 5 actions or fewer'),
+  enabled: z.boolean(),
+};
+/** A rule did it, for the person in "by". Both are empty for someone who may not see rules. */
+export const byRule = z.object({ id: id.nullable(), name: z.string().nullable() }).nullable();
+export const createRuleBody = z.object({
+  ...ruleShape,
+  conditions: ruleShape.conditions.default([]),
+  enabled: ruleShape.enabled.default(false),
+});
+export const updateRuleBody = z
+  .object(ruleShape)
+  .partial()
+  .extend({ version })
+  .refine((body) => Object.keys(body).length > 1, 'Send something to change');
+export const ruleOrderBody = z.object({ rules: z.array(id).max(200) });
+export const ruleResult = z.enum(['done', 'nothing', 'refused', 'stopped']);
+const rulePerson = z.object({ id, name: z.string() });
+export const rule = z.object({
+  id,
+  name: z.string(),
+  trigger: ruleTrigger,
+  conditions: z.array(ruleCondition),
+  actions: z.array(ruleAction),
+  enabled: z.boolean(),
+  /** Whoever turned it on or last changed it. It can only do what they can. */
+  actsFor: rulePerson,
+  changedAt: when,
+  /** Kaj turned it off by itself, and why. */
+  paused: z.object({ at: when, reason: z.string() }).nullable(),
+  lastRun: z.object({ at: when, result: ruleResult }).nullable(),
+  /** Removed, and kept because history points to it. */
+  removed: z.boolean(),
+  version: z.int(),
+});
+/** What a rule can refer to, so that its ids can be shown as names and chosen. */
+export const ruleChoices = z.object({
+  statuses: z.array(z.object({ id, name: z.string(), category: statusCategory })),
+  labels: z.array(z.object({ id, name: z.string() })),
+  epics: z.array(z.object({ id, key: z.string(), title: z.string() })),
+  people: z.array(rulePerson),
+  /** The project uses a repository, so pull requests can start a rule. */
+  github: z.boolean(),
+});
+export const ruleList = z.object({
+  /** In the order they run. */
+  rules: z.array(rule),
+  /** The most that can be on at once. */
+  mostActive: z.int(),
+  choices: ruleChoices,
+});
+export const ruleRunsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  after: id.optional(),
+});
+export const ruleRuns = z.object({
+  rule,
+  choices: ruleChoices,
+  /** Newest first, for 90 days. */
+  runs: z.array(
+    z.object({
+      id,
+      at: when,
+      issue: z.object({ key: z.string() }),
+      /** In words, such as "Pull request 128 merged". */
+      startedBy: z.string(),
+      result: ruleResult,
+      /** In words: what it changed, or why it didn't. */
+      details: z.string(),
+    }),
+  ),
+  next: id.nullable(),
+});
+/** The parts of one move in a restricted workflow. */
+export const moveWho = z.enum(['anyone', 'assignee', 'managers']);
+export const moveField = z.enum(['assignee', 'points', 'estimate', 'due', 'description']);
+/** What people call a move, such as "Start work". Empty when it has no name. */
+const moveName = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name, or leave it out')
+  .max(40, 'Use 40 characters or fewer')
+  .refine(storable, 'Remove the hidden character')
+  .nullable();
+/** A place on the canvas. Both parts are empty for a status that was never placed. */
+const canvasPlace = z.int().min(-100_000).max(100_000).nullable();
+const moveShape = {
+  name: moveName.default(null),
+  /** Empty for "any status". */
+  fromStatusId: id.nullable().default(null),
+  toStatusId: id,
+  who: moveWho.default('anyone'),
+  requiredFields: z.array(moveField).max(5).default([]),
+  subtasksDone: z.boolean().default(false),
+};
+export const saveWorkflowBody = z
+  .object({
+    /** From the last read. If someone else saved first, nothing is changed. */
+    settingsVersion: z.int(),
+    workflow: z.enum(['open', 'restricted']),
+    /** Replaces every move. Kept while the workflow is open, so turning it back on loses nothing. */
+    moves: z.array(z.object(moveShape)).max(200, 'Use 200 moves or fewer').default([]),
+    /**
+     * Every status the project keeps, with its place on the canvas. Leave it out to change only the
+     * moves. The order means nothing here: the board settings decide it. A new status has isNew and
+     * an id made up by the sender, which only this request uses, so its moves can point at it.
+     */
+    statuses: z
+      .array(
+        z.object({
+          id,
+          isNew: z.boolean().default(false),
+          name: boardName,
+          category: statusCategory,
+          x: canvasPlace.default(null),
+          y: canvasPlace.default(null),
+        }),
+      )
+      .min(1, 'Keep at least one status')
+      .max(20, 'Use 20 statuses or fewer')
+      .optional(),
+    /** Statuses that go, and the kept or new status where their issues land. */
+    removed: z
+      .array(z.object({ id, moveTo: id }))
+      .max(20)
+      .default([]),
+  })
+  .refine(
+    (body) => !body.statuses || body.statuses.some((status) => status.category === 'todo'),
+    'Keep at least one To do status',
+  )
+  .refine(
+    (body) => !body.statuses || body.statuses.some((status) => status.category === 'done'),
+    'Keep at least one Done status',
+  )
+  .refine(
+    (body) => !body.statuses || body.statuses.every((s) => (s.x === null) === (s.y === null)),
+    'A place on the canvas needs both x and y',
+  )
+  .refine(
+    (body) => body.statuses !== undefined || body.removed.length === 0,
+    'Send every status when you remove one',
+  )
+  .refine(
+    (body) => body.workflow === 'open' || body.moves.length > 0,
+    'A restricted workflow needs at least one move',
+  )
+  .refine(
+    (body) => body.moves.every((move) => move.fromStatusId !== move.toStatusId),
+    "A move can't lead to the status it starts from",
+  )
+  .refine((body) => {
+    const seen = new Set(
+      body.moves.map((move) => `${move.fromStatusId ?? 'any'}>${move.toStatusId}`),
+    );
+    return seen.size === body.moves.length;
+  }, 'The same move is in the list twice');
+export const workflowSettings = z.object({
+  settingsVersion: z.int(),
+  workflow: z.enum(['open', 'restricted']),
+  statuses: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      category: statusCategory,
+      /** Its place on the canvas. Both are empty until someone saves the drawing. */
+      x: z.int().nullable(),
+      y: z.int().nullable(),
+      /** Issues in it, archived ones included. */
+      issues: z.int(),
+      /** Rules that are on and use it. They pause if it is removed. */
+      rules: z.array(z.string()),
+    }),
+  ),
+  moves: z.array(
+    z.object({
+      name: z.string().nullable(),
+      fromStatusId: id.nullable(),
+      toStatusId: id,
+      who: moveWho,
+      requiredFields: z.array(moveField),
+      subtasksDone: z.boolean(),
     }),
   ),
 });
@@ -349,6 +735,8 @@ export const signInToGithubBody = z.object({
   state: linkToken,
   installationId: z.int().positive(),
 });
+/** Leave the number out to let Kaj find it. */
+export const finishGithubBody = z.object({ installationId: z.int().positive().optional() });
 export const confirmGithubBody = z.object({ state: linkToken, code: linkToken });
 export const chooseRepositoriesBody = z.object({ repositories: z.array(id).max(200) });
 
@@ -363,6 +751,26 @@ export const workspace = workspaceSummary.extend({
   permissions: z.array(z.string()),
   /** Whether Claude may connect. */
   mcpEnabled: z.boolean(),
+  /** Whether an admin turned AI on. Without it, buttons that need a model aren't shown. */
+  ai: z.boolean(),
+  /** How large an attached file may be. Empty when Kaj has nowhere to keep files. */
+  mostFileBytes: z.number().int().nullable(),
+});
+export const aiSettings = z.object({
+  enabled: z.boolean(),
+  /** Who saved it and when. Never the key itself. */
+  key: z.object({ setBy: z.object({ id, name: z.string() }), setAt: when }).nullable(),
+  first: z.string(),
+  /** Asked once when the first one fails. */
+  second: z.string(),
+  choices: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** A chosen model that disappeared, or costs more than when it was chosen. */
+  problems: z.array(z.object({ model: z.string(), problem: z.enum(['gone', 'dearer']) })),
+  monthlyLimitCents: z.int(),
+  /** Dollars, with fractions of a cent. */
+  spentThisMonth: z.number(),
+  /** Such as 2026-12. Months begin at midnight in UTC. */
+  month: z.string(),
 });
 /** A page on GitHub to open next. */
 export const githubAddress = z.object({ url: z.string() });
@@ -495,6 +903,8 @@ export const project = z.object({
     sharedFrom: when.nullable(),
     approval: z.boolean(),
   }),
+  /** Whether Kaj says what could be clearer in a new issue. */
+  ticketCheck: z.boolean(),
   /** Someone changed the time settings in the last 30 days, since you joined. Not your own change. */
   timeNotice: z
     .object({
@@ -553,6 +963,8 @@ export const linkPullRequestBody = z.object({ url: z.string().trim().min(1).max(
 /** What a card needs. Short, because a board can hold hundreds. */
 export const card = z.object({
   key: z.string(),
+  /** What to call its branch, so that Kaj links the two. */
+  branch: z.string(),
   /** Which status in its column holds it. A column can show more than one. */
   statusId: id,
   type: issueType,
@@ -573,6 +985,8 @@ export const card = z.object({
 /** A line in the Backlog, Issues and My issues. */
 export const issueRow = z.object({
   key: z.string(),
+  /** What to call its branch, so that Kaj links the two. */
+  branch: z.string(),
   type: issueType,
   title: z.string(),
   status,
@@ -625,10 +1039,52 @@ export const board = z.object({
   ),
   /** Issues in statuses that aren't on this board. They still show in lists and search. */
   offBoard: z.int(),
+  /** Open: a card may go anywhere. Restricted: only where "moves" says. */
+  workflow: z.enum(['open', 'restricted']),
+  /**
+   * Where a card in each status may be dropped, so the board can dim the rest while one is
+   * dragged. Empty while the workflow is open, where everything is allowed.
+   */
+  moves: z.array(z.object({ fromStatusId: id, toStatusIds: z.array(id) })),
 });
+/** Where an issue may go, and why not where it can't. Phase 8. */
+export const moveChoice = z.object({
+  statusId: id,
+  name: z.string(),
+  /** What the project calls the move that leads there, if it has a name. */
+  move: z.string().nullable(),
+  allowed: z.boolean(),
+  /** Empty when it is allowed. */
+  reason: z.string().nullable(),
+  /** The same in a few words, for a menu. */
+  short: z.string().nullable(),
+  why: z.enum(['not_allowed', 'not_ready', 'not_you']).nullable(),
+});
+export const attachment = z.object({
+  id,
+  name: z.string(),
+  bytes: z.number().int(),
+  /** A picture can be shown. Anything else is only for saving. */
+  image: z.boolean(),
+  by: person,
+  at: when,
+  canDelete: z.boolean(),
+});
+/** How to send a file: in parts of this size, one after the other. The last may be smaller. */
+export const startedAttachment = z.object({
+  id,
+  partBytes: z.number().int(),
+  parts: z.number().int(),
+});
+/** The file once its last part is there. */
+export const receivedPart = z.object({ attachment: attachment.nullable() });
 export const issue = z.object({
   id,
   key: z.string(),
+  /** What to call its branch, so that Kaj links the two. */
+  branch: z.string(),
+  /** Every other status, with whether this person may move the issue there now. */
+  moves: z.array(moveChoice),
   project: z.object({ key: z.string(), name: z.string() }),
   type: issueType,
   title: z.string(),
@@ -666,6 +1122,8 @@ export const issue = z.object({
       claude: claudeMark.nullable(),
     }),
   ),
+  /** Oldest first. */
+  attachments: z.array(attachment),
   version: z.number(),
   /**
    * Open ones first, at most 50. Left out for someone who may not see them, and when there are none
@@ -675,10 +1133,210 @@ export const issue = z.object({
   archived: z.boolean(),
   createdAt: when,
   completedAt: when.nullable(),
-  lastChange: z.object({ at: when, by: person, throughClaude: z.boolean() }),
+  lastChange: z.object({ at: when, by: person, throughClaude: z.boolean(), rule: byRule }),
   permissions: z.array(z.string()),
 });
-const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean() });
+/** Someone who finished issues like it, and why them. There is never a score or a place. */
+const suggestedPerson = person.extend({
+  openPoints: z.number().int(),
+  /** Which of "alike" they finished. */
+  issues: z.array(z.string()),
+  /** In sentences, such as "Finished 3 issues like this one. All were merged on the first try." */
+  reason: z.string(),
+  /** In one line, such as "3 like it, 2 on the first try". */
+  short: z.string(),
+});
+export const suggestions = z.object({
+  /** Finished stories, tasks and bugs in the project. */
+  finished: z.number().int(),
+  /** Too few finished ones are like it to rely on. */
+  little: z.boolean(),
+  /** Empty when nobody who could take it finished one like it. */
+  person: suggestedPerson.nullable(),
+  /** At most two more, by open points. */
+  others: z.array(suggestedPerson),
+  /** Finished ones like it, at most five, the closest first. */
+  alike: z.array(
+    z.object({
+      key: z.string(),
+      type: issueType,
+      title: z.string(),
+      /** Such as "First try" or "Fixed once". */
+      tries: z.string(),
+      fixed: z.number().int(),
+      /** Left empty when nothing is logged, or it isn't yours to know. */
+      minutes: z.number().int().nullable(),
+      points: z.number().int().nullable(),
+    }),
+  ),
+  /** Open ones that say much the same, at most three. Perhaps it exists already. */
+  open: z.array(
+    z.object({
+      key: z.string(),
+      type: issueType,
+      title: z.string(),
+      status,
+      assignee: person.nullable(),
+    }),
+  ),
+  /** What most of "alike" have, and which ones. */
+  points: z.object({ points: z.number().int(), from: z.array(z.string()) }).nullable(),
+  /** What people wrote when one like it went wrong, in their own words. */
+  mistakes: z.array(
+    z.object({
+      issue: z.object({ key: z.string(), title: z.string() }),
+      text: z.string(),
+      from: z.enum(['comment', 'commit']),
+    }),
+  ),
+});
+export const backlogSuggestions = z.object({
+  /** How many issues in the list have nobody. Only the first 50 are here. */
+  total: z.number().int(),
+  issues: z.array(
+    issueRow.extend({
+      suggested: person.extend({ reason: z.string() }).nullable(),
+      little: z.boolean(),
+    }),
+  ),
+  /** Everyone who could take one, with the points they have open now. */
+  people: z.array(person.extend({ openPoints: z.number().int() })),
+});
+/** One thing that could be clearer. Nobody has to do anything about it. */
+export const ticketFinding = z.object({
+  kind: findingKind,
+  title: z.string(),
+  detail: z.string().nullable(),
+  /** To put at the end of the description and finish. Empty when there is nothing to put there. */
+  add: z.string().nullable(),
+  /** What could each be a subtask. */
+  pieces: z.array(z.string()),
+  /** The words it is about, in small letters. */
+  words: z.array(z.string()),
+});
+export const ticketCheck = z.object({
+  /** False when it is off for the project, or Kaj can't judge this one. That doesn't mean it is clear. */
+  checked: z.boolean(),
+  /** At most three, the most useful first. */
+  findings: z.array(ticketFinding),
+  /** It isn't checked because it is in another language. With AI it can be translated and checked. */
+  otherLanguage: z.boolean(),
+  /** A long paragraph that patterns can't split. With AI it can be. */
+  longParagraph: z.boolean(),
+});
+/**
+ * A draft to edit. If the text doesn't say enough, there is only a question. All are empty when there
+ * is nothing to split.
+ */
+export const writtenForMe = z.object({
+  /** To put at the end of the description. */
+  line: z.string().nullable(),
+  /** What could each be a subtask. */
+  pieces: z.array(z.string()),
+  question: z.string().nullable(),
+});
+// Projects drafted from documents
+export const readFile = z.object({
+  id,
+  name: z.string(),
+  pages: z.int(),
+  /** Pages without any text, such as scans. Kaj can't see what is on them. */
+  withoutText: z.array(z.int()),
+});
+const draftSource = z.object({
+  /** The place of the file in documents. */
+  document: z.int(),
+  /** Empty when the file doesn't say where its pages begin. */
+  page: z.int().nullable(),
+  /** The heading above it. */
+  under: z.string().nullable(),
+  text: z.string(),
+});
+const draftTicket = z.object({
+  id: z.string(),
+  type: z.enum(['story', 'task', 'bug']),
+  title: z.string(),
+  /** Lines that the document has below it. */
+  notes: z.string(),
+  doneWhen: z.string().nullable(),
+  points: z.int().nullable(),
+  epic: z.string().nullable(),
+  /** Empty for the backlog. */
+  sprint: z.string().nullable(),
+  /** At least one, so that everybody can check where it comes from. */
+  sources: z.array(draftSource).min(1),
+  byAi: z.boolean(),
+  /** What the ticket check says could be clearer. */
+  findings: z.array(z.string()),
+});
+export const draftedProject = z.object({
+  /** Whether a model wrote any of it. */
+  byAi: z.boolean(),
+  /** Whether a model could look for statements that can't both be true. */
+  compared: z.boolean(),
+  documents: z.array(z.object({ name: z.string(), pages: z.int(), withoutText: z.array(z.int()) })),
+  epics: z.array(z.object({ id: z.string(), name: z.string(), notes: z.string() })),
+  sprints: z.array(
+    z.object({ id: z.string(), name: z.string(), startsOn: z.string(), endsOn: z.string() }),
+  ),
+  tickets: z.array(draftTicket),
+  leftOut: z.array(
+    draftTicket.extend({ why: z.enum(['later', 'done', 'no_work', 'not_sure', 'too_many']) }),
+  ),
+  /**
+   * Where the other sentences stand that nothing was made of, so that nothing is left out unseen.
+   * Drafts from before KDEV-80 don't have it.
+   */
+  setAside: z
+    .array(
+      z.object({
+        document: z.int(),
+        page: z.int().nullable(),
+        under: z.string().nullable(),
+        sentences: z.int(),
+      }),
+    )
+    .default([]),
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      kind: z.enum(['conflict', 'no_date', 'late']),
+      question: z.string(),
+      detail: z.string(),
+      sources: z.array(draftSource),
+      /** Those that the answer is about. Empty when it is about the project. */
+      tickets: z.array(z.string()),
+    }),
+  ),
+  /** The day the documents give for it to be ready. Drafts from before KDEV-78 don't have it. */
+  deadline: z.object({ day: z.string(), source: draftSource }).nullable().default(null),
+  workflow: z.array(
+    z.object({
+      id: z.enum(['managers_finish', 'review_first', 'subtasks_first']),
+      source: draftSource,
+    }),
+  ),
+});
+export const projectDraft = z.object({
+  id,
+  name: z.string(),
+  key: z.string(),
+  state: z.enum(['reading', 'ready', 'failed']),
+  /** Why it failed, and what to do. */
+  problem: z.string().nullable(),
+  /** Requests to a model that are answered, of all that are needed. Only while it reads. */
+  progress: z.object({ done: z.int(), of: z.int() }).nullable(),
+  createdAt: when,
+  expiresAt: when,
+  draft: draftedProject.nullable(),
+  choices: draftChoices,
+});
+export const projectDraftSummary = projectDraft
+  .pick({ id: true, name: true, key: true, state: true, createdAt: true, expiresAt: true })
+  .extend({ issues: z.int() });
+export const createdProject = z.object({ key: z.string(), name: z.string(), issues: z.int() });
+
+const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean(), rule: byRule });
 export const comment = entry.extend({
   kind: z.literal('comment'),
   body: z.string(),
@@ -686,23 +1344,71 @@ export const comment = entry.extend({
   /** Whether you wrote it, so may edit or delete it. */
   own: z.boolean(),
 });
+const historyEntry = entry.extend({
+  kind: z.literal('change'),
+  /** It happened on GitHub. "by" is who connected it. */
+  throughGithub: z.boolean(),
+  action: z.string(),
+  field: z.string().nullable(),
+  oldValue: z.unknown(),
+  newValue: z.unknown(),
+});
 export const issueActivity = z.object({
-  entries: z.array(
-    z.discriminatedUnion('kind', [
-      comment,
-      entry.extend({
-        kind: z.literal('change'),
-        /** It happened on GitHub. "by" is who connected it. */
-        throughGithub: z.boolean(),
-        action: z.string(),
-        field: z.string().nullable(),
-        oldValue: z.unknown(),
-        newValue: z.unknown(),
-      }),
-    ]),
-  ),
+  entries: z.array(z.discriminatedUnion('kind', [comment, historyEntry])),
   /** Older entries exist. Ask again with a higher limit. */
   more: z.boolean(),
+});
+/** Where a statement comes from, so that anyone can check it. */
+const source = z.discriminatedUnion('kind', [
+  entry.extend({ kind: z.literal('comment') }),
+  entry.extend({ kind: z.literal('change'), throughGithub: z.boolean() }),
+  z.object({
+    kind: z.literal('pull'),
+    repository: z.string(),
+    number: z.number().int(),
+    url: z.string(),
+    updatedAt: when,
+  }),
+  z.object({ kind: z.literal('issue'), key: z.string(), title: z.string(), status }),
+]);
+const statement = z.object({ text: z.string(), sources: z.array(source).min(1) });
+/** Where an issue stands, as far as Kaj can tell by itself. No model is asked. */
+export const catchUp = z.object({
+  finishedAt: when.nullable(),
+  /** The most pressing first. Empty when it is finished, or waits for nothing that Kaj can see. */
+  waitingFor: z.array(
+    statement.extend({
+      kind: z.enum([
+        'status',
+        'changes',
+        'checks',
+        'review',
+        'merge',
+        'answer',
+        'subtask',
+        'assignee',
+      ]),
+    }),
+  ),
+  /** The latest changes, newest first. Those of a description come without its text. */
+  changes: z.array(historyEntry),
+  discussion: z.object({
+    /** few: quicker to read than to summarise. off: AI is off, or not for this person. */
+    ai: z.enum(['few', 'off', 'ready']),
+    /** Changes when the comments do. Empty unless it is ready. */
+    version: z.string(),
+  }),
+});
+/** What the comments decided and left open, by a model. Each statement names its comments. */
+export const catchUpDiscussion = z.object({
+  decided: z.array(statement),
+  open: z.array(statement),
+  writtenAt: when,
+  /** The comments it was written about. The same as in catchUp while nothing changed. */
+  version: z.string(),
+  /** How many comments were read, the newest ones, and how many there are. */
+  read: z.number().int(),
+  total: z.number().int(),
 });
 const change = entry.extend({
   /** It happened on GitHub. "by" is who connected it. */
@@ -883,3 +1589,7 @@ export const apiError = z.object({
 export type WorkspaceRole = z.infer<typeof workspaceRole>;
 export type IssueType = z.infer<typeof issueType>;
 export type ProjectRole = z.infer<typeof projectRole>;
+export type RuleTrigger = z.infer<typeof ruleTrigger>;
+export type RuleCondition = z.infer<typeof ruleCondition>;
+export type RuleAction = z.infer<typeof ruleAction>;
+export type RuleResult = z.infer<typeof ruleResult>;

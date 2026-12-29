@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomInt } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,8 @@ declare module 'vitest' {
     db: { superuser: string; owner: string; app: string };
     mailDir: string;
     githubKey: string;
+    /** Where the ports of this run begin. See setup-file.ts. */
+    firstPort: number;
   }
 }
 
@@ -36,6 +38,7 @@ export default async function setup(project: TestProject) {
   await owner.end();
   project.provide('db', urls);
   project.provide('mailDir', join(dir, 'mail'));
+  project.provide('firstPort', 20_000 + 3 * randomInt(4_000));
   // Made for this run. It opens nothing.
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   project.provide('githubKey', privateKey.export({ type: 'pkcs1', format: 'pem' }).toString());

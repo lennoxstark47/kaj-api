@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { theme, WorkspaceRole } from '../contract/index.js';
 import { database } from '../db/client.js';
+import type { Automation } from './automation/events.js';
 import { hashToken } from './secrets.js';
 
 /** Who is asking, in which workspace. Every service function that touches a workspace needs it. */
@@ -13,6 +14,8 @@ export type Ctx = {
   /** Set when the request came through Claude. */
   accessTokenId: string | null;
   requestId: string;
+  /** Set when a rule does it, for this person. */
+  automation?: Automation;
 };
 
 export type Session = {

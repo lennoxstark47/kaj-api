@@ -92,6 +92,76 @@
       "when": 1798222664931,
       "tag": "0012_board_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798266799020,
+      "tag": "0013_workflow",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798288200966,
+      "tag": "0014_github_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798290042393,
+      "tag": "0015_workflow_canvas",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798307769478,
+      "tag": "0016_automation",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798312980022,
+      "tag": "0017_pull_request_tries",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798354497625,
+      "tag": "0018_ticket_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798375279069,
+      "tag": "0019_ai",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798399068126,
+      "tag": "0020_project_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798468724698,
+      "tag": "0021_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798472997952,
+      "tag": "0022_attachment_uploads",
+      "breakpoints": true
     }
   ]
 }

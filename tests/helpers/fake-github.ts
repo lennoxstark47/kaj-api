@@ -41,7 +41,11 @@ export async function standInForGithub(answer: (asked: Asked) => Answer | Promis
       req.on('end', () => void reply());
     });
     const port = Number(new URL(address).port);
-    await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+    await new Promise<void>((resolve, reject) => {
+      // Without this, a port that is taken would leave every test waiting until it times out.
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', resolve);
+    });
     server.unref();
     return server;
   };
@@ -65,7 +69,7 @@ export async function standInForGithub(answer: (asked: Asked) => Answer | Promis
 }
 
 export type Repository = { id: number; full_name: string; private: boolean };
-type Run = { status: string; conclusion: string | null };
+type Run = { status: string; conclusion: string | null; completed_at?: string };
 type FakeCommit = { sha: string; message: string; login?: string | undefined; at: string };
 /** A pull request on the stand-in. Tests change it, and then send a message or run the jobs. */
 export type FakePull = {
@@ -78,8 +82,12 @@ export type FakePull = {
   draft: boolean;
   merged: boolean;
   fork: 'no' | 'yes' | 'deleted';
+  /** The branch it goes into. */
+  into: string;
+  opened: Date;
   commits: FakeCommit[];
-  reviews: { login: string; state: string }[];
+  /** Without a commit, of the latest one. */
+  reviews: { login: string; state: string; commit?: string; at?: string }[];
   reviewers: string[];
   updated: Date;
 };
@@ -165,10 +173,10 @@ export async function startFakeGithub({
         sha: pull.commits.at(-1)!.sha,
         repo: pull.fork === 'deleted' ? null : { id: pull.fork === 'yes' ? 5 : repository.id },
       },
-      base: { ref: 'main', repo: { id: repository.id } },
+      base: { ref: pull.into, repo: { id: repository.id } },
       requested_reviewers: pull.reviewers.map((login) => ({ login })),
       requested_teams: [],
-      created_at: '2026-12-20T10:00:00Z',
+      created_at: pull.opened.toISOString(),
       updated_at: pull.updated.toISOString(),
       closed_at: pull.state === 'closed' ? pull.updated.toISOString() : null,
       merged_at: pull.merged ? pull.updated.toISOString() : null,
@@ -180,7 +188,12 @@ export async function startFakeGithub({
     const pull = all.find((one) => one.number === Number(number));
     if (!pull) return { status: 404 };
     if (what === '/reviews') {
-      const said = pull.reviews.map(({ login, state }) => ({ user: { login }, state }));
+      const said = pull.reviews.map(({ login, state, commit, at }) => ({
+        user: { login },
+        state,
+        commit_id: commit ?? pull.commits.at(-1)!.sha,
+        submitted_at: at ?? '2026-12-21T12:00:00Z',
+      }));
       return { body: page(url, said) };
     }
     if (what === '/commits') {
@@ -292,6 +305,8 @@ export async function startFakeGithub({
         draft: false,
         merged: false,
         fork: 'no',
+        into: 'main',
+        opened: new Date(Date.UTC(2026, 11, 20, 10)),
         commits: [newCommit()],
         reviews: [],
         reviewers: [],
@@ -319,10 +334,17 @@ export async function startFakeGithub({
         repository: { id: repository.id },
         pull_request: { number: pull.number },
       }),
-    /** Installs the app, and sends the signed message about it, unless told to leave that out. */
+    /**
+     * Installs the app, and sends the signed message about it, unless told to leave that out. With
+     * askedBy, that person had asked for it, and an owner approved.
+     */
     async install(
       person: number,
-      { announced = true, ...fields }: Partial<Installation> & { announced?: boolean } = {},
+      {
+        announced = true,
+        askedBy,
+        ...fields
+      }: Partial<Installation> & { announced?: boolean; askedBy?: number } = {},
     ) {
       const id = randomInt(10_000_000_000, 90_000_000_000);
       const installation: Installation = {
@@ -336,14 +358,15 @@ export async function startFakeGithub({
         ...fields,
       };
       installations.set(id, installation);
-      if (announced) await this.announce(id, person);
+      if (announced) await this.announce(id, person, askedBy);
       return id;
     },
-    announce: (id: number, person: number) =>
+    announce: (id: number, person: number, askedBy?: number) =>
       tell('installation', {
         action: 'created',
         installation: { id, account: { login: installations.get(id)?.login ?? 'x' } },
         sender: { id: person },
+        ...(askedBy === undefined ? {} : { requester: { id: askedBy } }),
       }),
     /** Someone opens the address that Kaj gave and signs in. GitHub sends them back with a code. */
     signIn(address: string, person: number) {

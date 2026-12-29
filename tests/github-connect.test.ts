@@ -284,6 +284,140 @@ describe('connecting is refused', () => {
   });
 });
 
+describe('finishing later', () => {
+  const owner = () => randomInt(1, 1_000_000_000);
+  const finish = async (body: object = {}, as = world.admin, to = world) => {
+    const response = await as.post(`${to.base}/github/finish`, body).expect(200);
+    return (response.body as { url: string }).url;
+  };
+  const refused = async (answer: object, code: string, as = world.admin, to = world) => {
+    const response = await confirm(answer, as, to);
+    expect(response.status, response.text).toBe(409);
+    const { error } = response.body as { error: { code: string; details: object } };
+    expect(error.code).toBe(code);
+    expect(await accountsOf(to)).toEqual([]);
+    return error.details;
+  };
+  const age = (installation: number, time: string) =>
+    asOwner(
+      `update github_new_installations set created_at = now() - $2::interval where installation_id = $1`,
+      [installation, time],
+    );
+
+  it('connects what an owner approved, for the person who asked', async () => {
+    const me = owner();
+    const installation = await github.install(owner(), { askedBy: me });
+    // They may be away for weeks.
+    await age(installation, '29 days');
+    const { body } = await confirm(github.signIn(await finish(), me)).expect(200);
+    expect(body).toMatchObject({
+      accounts: [{ name: 'shebok-health', connectedBy: { id: world.admin.id } }],
+    });
+    expect((body as { repositories: unknown[] }).repositories).toHaveLength(2);
+    expect(await historyOf(world)).toMatchObject([
+      { action: 'workspace.github_connected', actor_id: world.admin.id },
+    ]);
+  });
+
+  it('connects what the person installed themselves, but left halfway', async () => {
+    const me = owner();
+    await github.install(me);
+    await confirm(github.signIn(await finish(), me)).expect(200);
+    expect(await accountsOf(world)).toEqual(['shebok-health']);
+  });
+
+  it('is refused while no owner has approved, and for anyone else', async () => {
+    const [me, stranger] = [owner(), owner()];
+    await refused(github.signIn(await finish(), me), 'github_nothing_waiting');
+    const installation = await github.install(owner(), { askedBy: me });
+    await refused(github.signIn(await finish(), stranger), 'github_nothing_waiting');
+    // Naming it doesn't help, and GitHub isn't asked about it.
+    github.asked.length = 0;
+    const named = await finish({ installationId: installation });
+    await refused(github.signIn(named, stranger), 'github_not_installer');
+    expect(github.asked.map((one) => one.path)).not.toContain(`/app/installations/${installation}`);
+  });
+
+  it('is refused after 30 days, or a day for one that nobody asked for', async () => {
+    const [me, installer] = [owner(), owner()];
+    const asked = await github.install(installer, { askedBy: me });
+    await age(asked, '31 days');
+    await refused(github.signIn(await finish(), me), 'github_nothing_waiting');
+    // Being asked for doesn't give the owner who approved it more time.
+    await age(asked, '2 days');
+    await refused(github.signIn(await finish(), installer), 'github_nothing_waiting');
+    const named = await finish({ installationId: asked });
+    await refused(github.signIn(named, installer), 'github_not_installer');
+    const own = await github.install(installer);
+    await age(own, '25 hours');
+    await refused(github.signIn(await finish(), installer), 'github_nothing_waiting');
+  });
+
+  it('asks which one when several wait, and leaves the others for later', async () => {
+    const me = owner();
+    const first = await github.install(owner(), { login: 'one', askedBy: me, repositories: [] });
+    const second = await github.install(owner(), { login: 'two', askedBy: me, repositories: [] });
+    const gone = await github.install(owner(), { login: 'three', askedBy: me });
+    github.installations.delete(gone);
+    const details = await refused(github.signIn(await finish(), me), 'github_several');
+    expect(details).toEqual({
+      accounts: [
+        { installationId: second, name: 'two' },
+        { installationId: first, name: 'one' },
+      ],
+    });
+    await confirm(github.signIn(await finish({ installationId: first }), me)).expect(200);
+    expect(await accountsOf(world)).toEqual(['one']);
+    // Only one waits now, so there is nothing to choose. It may belong to another workspace.
+    const other = await createWorld();
+    const next = github.signIn(await finish({}, other.admin, other), me);
+    await confirm(next, other.admin, other).expect(200);
+    expect(await accountsOf(other)).toEqual(['two']);
+    expect(await accountsOf(world)).toEqual(['one']);
+  });
+
+  it('never finds one that a workspace has or had', async () => {
+    const me = owner();
+    const installation = await github.install(owner(), { askedBy: me });
+    await confirm(github.signIn(await finish(), me)).expect(200);
+    const other = await createWorld();
+    const again = async () => github.signIn(await finish({}, other.admin, other), me);
+    await refused(await again(), 'github_nothing_waiting', other.admin, other);
+    await asOwner('update github_installations set removed_at = now() where installation_id = $1', [
+      installation,
+    ]);
+    await refused(await again(), 'github_nothing_waiting', other.admin, other);
+  });
+
+  it('needs the same session, person and workspace, and works once', async () => {
+    const me = owner();
+    await github.install(owner(), { askedBy: me });
+    const answer = github.signIn(await finish(), me);
+    const { id, email } = world.admin;
+    const otherBrowser = new Person(id, email, `kaj_session=${await startSession(id)}`);
+    await refused(answer, 'github_expired', otherBrowser);
+    const second = await createWorld();
+    await addToWorkspace(second.workspaceId, world.admin, 'admin');
+    await refused(answer, 'github_expired', world.admin, second);
+    // It can't stand in for the step where repositories are chosen.
+    await world.admin
+      .post(`${world.base}/github/sign-in`, { state: answer.state, installationId: 1 })
+      .expect(409);
+    await confirm(answer).expect(200);
+    expect((await confirm(answer)).status).toBe(409);
+  });
+
+  it('can be tried again after GitHub was away', async () => {
+    const me = owner();
+    await github.install(owner(), { askedBy: me });
+    const answer = github.signIn(await finish(), me);
+    github.trouble.answer = { status: 502 };
+    expect((await confirm(answer)).status).toBe(503);
+    github.trouble.answer = null;
+    await confirm(github.signIn(await finish(), me)).expect(200);
+  });
+});
+
 describe('changes on GitHub', () => {
   it('to repositories: added, removed, renamed and made public', async () => {
     const { installation, github: before } = await connectGithub(github, world);

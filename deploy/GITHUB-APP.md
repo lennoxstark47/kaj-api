@@ -13,6 +13,8 @@ Without an app, Kaj works as before and never contacts GitHub.
 | Webhook URL     | `https://dev.kaaj.space/api/webhooks/github` | `https://www.kaaj.space/api/webhooks/github` |
 | Installed on    | Only on this account                         | Any account                                  |
 
+"Only on this account" means that nobody can connect a repository of another account, such as a customer's. On "Any account", someone who may not install apps there can ask an owner, and then finish in Kaj with **Finish connecting**.
+
 On your own servers, use the address in `KAJ_URL` in place of `https://www.kaaj.space`, and "Only on this account" if one GitHub account owns all your repositories.
 
 ## 1. Make a webhook secret

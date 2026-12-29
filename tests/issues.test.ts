@@ -138,6 +138,90 @@ describe('nesting', () => {
   });
 });
 
+describe('subtasks created with their issue', () => {
+  const three = ['Give the money back', 'Show it in the history', 'Tell the pharmacy'];
+  const withThree = {
+    project: 'MED',
+    type: 'story',
+    title: 'Refunds',
+    subtasks: three.map((title) => ({ title })),
+  };
+  /** Everything creating could leave behind. */
+  const everything = (own: World) =>
+    asOwner(
+      `select (select json_agg(i order by number) from issues i where project_id = $1) i,
+        (select next_issue_number from projects where id = $1) n,
+        (select json_agg(l) from labels l where project_id = $1) l,
+        (select count(*) from activity where project_id = $1) a`,
+      [own.projectId],
+    );
+
+  it('come with it, in order, each with its own history', async () => {
+    const own = await createWorld();
+    const story = await create({ ...withThree, assigneeId: own.developer.id }, own);
+    expect(story.key).toBe('MED-1');
+    expect(story.children).toMatchObject(
+      three.map((title, index) => ({
+        key: `MED-${index + 2}`,
+        type: 'subtask',
+        title,
+        status: { name: 'To do' },
+        assignee: null,
+      })),
+    );
+    expect(await read('MED-3', own)).toMatchObject({ parent: { key: 'MED-1' } });
+    for (const key of ['MED-1', 'MED-4']) {
+      expect(await history(key, own)).toMatchObject([{ action: 'issue.created' }]);
+    }
+  });
+
+  it('are created or nothing is, when one of them fails halfway', async () => {
+    const own = await createWorld();
+    await create({ title: 'Kept' }, own);
+    const before = await everything(own);
+    const { record } = activityService;
+    const failing = vi.spyOn(activityService, 'record').mockImplementation((tx, ctx, change) => {
+      const { title } = (change.newValue ?? {}) as { title?: string };
+      if (title === three[2]) throw new Error('the last one failed');
+      return record(tx, ctx, change);
+    });
+    try {
+      const path = `${own.base}/issues`;
+      await own.developer.post(path, { ...withThree, labels: ['lost'] }).expect(500);
+      expect(failing.mock.calls.length).toBe(4);
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await everything(own)).toEqual(before);
+    expect((await create({}, own)).key).toBe('MED-2');
+  });
+
+  it('leave nothing behind when they are refused', async () => {
+    const own = await createWorld();
+    const before = await everything(own);
+    const send = (who: Person, fields: object) =>
+      who.post(`${own.base}/issues`, { ...withThree, ...fields });
+    for (const [fields, field] of [
+      [{ subtasks: [{ title: 'Fine' }, { title: '   ' }] }, 'subtasks.1.title'],
+      [{ subtasks: [{ title: 'x'.repeat(256) }] }, 'subtasks.0.title'],
+      [{ subtasks: Array.from({ length: 21 }, () => ({ title: 'One' })) }, 'subtasks'],
+      [{ type: 'epic' }, 'subtasks'],
+    ] as const) {
+      const { body } = await send(own.developer, fields).expect(400);
+      expect(Object.keys(body.error.details.fields), JSON.stringify(body)).toEqual([field]);
+    }
+    await send(own.viewer, {}).expect(403);
+    // Someone in another workspace can't know that this one exists.
+    await send(world.developer, {}).expect(404);
+    expect(await everything(own)).toEqual(before);
+  });
+
+  it('may be none', async () => {
+    expect((await create({ subtasks: [] })).children).toEqual([]);
+    await create({ type: 'epic', subtasks: [] });
+  });
+});
+
 describe('fields', () => {
   it('stay inside the project: another project, its people and its statuses are refused', async () => {
     const key = `O${Date.now().toString(36).toUpperCase().slice(-6)}`;

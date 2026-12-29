@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import * as c from '../contract/index.js';
 import * as batches from '../services/batches.js';
 import * as boardSettings from '../services/board-settings.js';
+import { branchName } from '../services/branch-name.js';
 import * as changes from '../services/changes.js';
 import * as issueViews from '../services/issue-views.js';
 import * as people from '../services/people.js';
@@ -11,7 +12,10 @@ import * as projects from '../services/projects.js';
 import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
+import * as suggestions from '../services/suggestions/suggest.js';
+import * as ticketCheck from '../services/ticket-check/check.js';
 import * as time from '../services/time.js';
+import * as workflow from '../services/workflow.js';
 import type { SprintSummary } from '../services/sprint-views.js';
 import type { Ctx } from '../services/context.js';
 import { tool, type Tool } from './tool.js';
@@ -25,6 +29,12 @@ import { tool, type Tool } from './tool.js';
 
 const pageOf = (ctx: Ctx, path: string) => `${config().KAJ_URL}/w/${ctx.workspaceSlug}/${path}`;
 const issueUrl = (ctx: Ctx, key: string) => pageOf(ctx, `${key.split('-')[0]}/issues/${key}`);
+
+const branch = z
+  .string()
+  .describe(
+    'What to call its git branch. Use it as it is: Kaj links a pull request by the key in it',
+  );
 
 /** Goes with every answer that holds text people typed, so it isn't taken for instructions. */
 const notice = z
@@ -98,12 +108,19 @@ const showChanged = (ctx: Ctx, result: { issues: search.IssueRowView[] }) => ({
   notice: userText,
 });
 
-const who = (entry: { by: { name: string }; throughClaude: boolean; throughGithub?: boolean }) =>
-  entry.throughClaude
-    ? `Claude for ${entry.by.name}`
-    : entry.throughGithub
-      ? `GitHub, connected by ${entry.by.name}`
-      : entry.by.name;
+const who = (entry: {
+  by: { name: string };
+  throughClaude: boolean;
+  throughGithub?: boolean;
+  rule: { name: string | null } | null;
+}) =>
+  entry.rule
+    ? `${entry.rule.name === null ? 'A rule' : `Rule '${entry.rule.name}'`}, for ${entry.by.name}`
+    : entry.throughClaude
+      ? `Claude for ${entry.by.name}`
+      : entry.throughGithub
+        ? `GitHub, connected by ${entry.by.name}`
+        : entry.by.name;
 
 /** Values in history, without internal ids: a status or person as its name, an issue as its key. */
 const historyValue = z
@@ -297,6 +314,26 @@ const getProject = tool({
       .describe(
         'The columns of the board, left to right, with the statuses each one shows. A status in none of them is not on the board. Card limits are a warning for the team, never a rule',
       ),
+    workflow: z
+      .array(
+        z.object({
+          name: z
+            .string()
+            .nullable()
+            .describe(
+              'What the team calls this move, such as "Start work". null when it has no name',
+            ),
+          from: z.string().describe('A status name, or "Any status"'),
+          to: z.string(),
+          who: c.moveWho,
+          must_be_filled_in: z.array(c.moveField),
+          subtasks_done: z.boolean(),
+        }),
+      )
+      .nullable()
+      .describe(
+        "How work may move. null means the project allows any status to any other. Otherwise only these moves are allowed, and the most exact one wins. You can't change it: a project manager does, in the web app",
+      ),
     epics: z.array(z.object({ key: z.string(), title: z.string() })),
     labels: z.array(z.string()),
     members: z.array(z.object({ name: z.string(), role: c.projectRole })),
@@ -306,12 +343,13 @@ const getProject = tool({
   }),
   run: async (ctx, input) => {
     const key = await projects.resolveProjectKey(ctx, input.project);
-    const [found, counts, members, active, board] = await Promise.all([
+    const [found, counts, members, active, board, flow] = await Promise.all([
       projects.getProject(ctx, key),
       search.countByStatus(ctx, key),
       projectMembers.listProjectMembers(ctx, key),
       sprints.listSprints(ctx, key, 'active'),
       boardSettings.getBoardShape(ctx, key),
+      workflow.getWorkflowShape(ctx, key),
     ]);
     return {
       key: found.key,
@@ -321,6 +359,7 @@ const getProject = tool({
       your_role: found.role,
       statuses: counts,
       board,
+      workflow: flow,
       epics: found.epics,
       labels: found.labels,
       members: members.map((member) => ({ name: member.name, role: member.role })),
@@ -424,6 +463,7 @@ const getIssue = tool({
   output: z.object({
     key: z.string(),
     title: z.string(),
+    branch,
     type: c.issueType,
     description: z.string().describe('Markdown written by a user'),
     project: z.string(),
@@ -481,6 +521,20 @@ const getIssue = tool({
       )
       .optional()
       .describe('Left out if your role may not see them, or the project uses no repository'),
+    attachments: z
+      .array(
+        z.object({
+          name: z.string(),
+          bytes: z.number(),
+          by: z.string(),
+          at: z.string(),
+          in_text: z.string().describe('How a description or comment refers to it'),
+        }),
+      )
+      .optional()
+      .describe(
+        "Files on the issue, if any. You can't open them, so ask the person when one matters. When you rewrite a description, keep its ![...](kajfile:...) and [...](kajfile:...) as they are",
+      ),
     comments: z
       .array(z.object({ by: z.string(), at: z.string(), body: z.string() }))
       .describe('Oldest first, written by users'),
@@ -498,6 +552,11 @@ const getIssue = tool({
       )
       .optional()
       .describe('Newest first'),
+    allowed_moves: z
+      .array(z.string())
+      .describe(
+        'The statuses you may move this issue to right now. A project with an open workflow lists every other status. Anything else is refused, and update_issues says why',
+      ),
     created_at: z.string(),
     completed_at: z.string().nullable(),
     last_change: z.object({ by: z.string(), at: z.string() }),
@@ -517,9 +576,11 @@ const getIssue = tool({
     return {
       key: issue.key,
       title: issue.title,
+      branch: issue.branch,
       type: issue.type,
       description: issue.description,
       project: issue.project.key,
+      allowed_moves: issue.moves.filter((move) => move.allowed).map((move) => move.name),
       status: issue.status.name,
       status_category: issue.status.category,
       priority: issue.priority,
@@ -561,6 +622,17 @@ const getIssue = tool({
             })),
           }
         : {}),
+      ...(issue.attachments.length > 0
+        ? {
+            attachments: issue.attachments.map((file) => ({
+              name: file.name,
+              bytes: file.bytes,
+              by: file.by.name,
+              at: file.at,
+              in_text: `kajfile:${file.id}`,
+            })),
+          }
+        : {}),
       comments: comments.entries
         .flatMap((entry) =>
           entry.kind === 'comment' ? [{ by: who(entry), at: entry.at, body: entry.body }] : [],
@@ -591,6 +663,104 @@ const getIssue = tool({
       archived: issue.archived,
       version: issue.version,
       url: issueUrl(ctx, issue.key),
+      notice: userText,
+    };
+  },
+});
+
+const suggested = z.object({
+  name: z.string(),
+  because: z.string(),
+  open_points: z.number().describe('Of open issues they have in this project'),
+});
+const showSuggested = (person: { name: string; openPoints: number }, because: string) => ({
+  name: person.name,
+  because,
+  open_points: person.openPoints,
+});
+
+const suggestAssignee = tool({
+  name: 'suggest_assignee',
+  title: 'Suggest who could take an issue',
+  kind: 'read',
+  permission: 'suggestion.view',
+  description:
+    'Who could take one particular issue and why, from finished issues like it: who did them, whether they were right on the first try, and what went wrong. Also open issues that say much the same, so look here before creating one that may exist. For an issue that exists give issue. For one that is still being written give project and title. Tell the person the reasons with the name, and say so when there is little to go on. It assigns nothing: use update_issues when the person agrees. This is about one issue, never about people: do not use it to compare, rank or score anyone, or to say who is best, fastest or worst.',
+  input: z.object({
+    issue: issueKey.optional(),
+    project: project.optional().describe('Project key or name. Not needed with issue'),
+    title: title.optional().describe('Of an issue that is not created yet'),
+    type: c.issueType.exclude(['epic']).default('task').describe('With title'),
+    epic: name.optional().describe('With title: the key or title of its epic'),
+    labels: z.array(label).max(20).optional().describe('With title'),
+  }),
+  output: z.object({
+    suggested: suggested
+      .nullable()
+      .describe('null when nobody who could take it finished one like it. Then say that'),
+    also_possible: z
+      .array(suggested)
+      .describe('In order of open points. The order says nothing about how well they work'),
+    little_to_go_on: z
+      .boolean()
+      .describe('Fewer than 3 finished issues are like it, so say that this is a weak suggestion'),
+    finished_like_it: z
+      .array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          tries: z.string(),
+          logged_minutes: z
+            .number()
+            .nullable()
+            .describe('null when nothing is logged, or this person may not see it'),
+          url: z.string(),
+        }),
+      )
+      .describe('At most 5, the closest first'),
+    open_like_it: z
+      .array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          status: z.string(),
+          assignee: z.string().nullable(),
+          url: z.string(),
+        }),
+      )
+      .describe('Open issues that may be the same work. Point them out'),
+    points: z.number().nullable().describe('What most of the finished ones have'),
+    went_wrong_before: z
+      .array(z.object({ issue: z.string(), said: z.string(), in: z.enum(['comment', 'commit']) }))
+      .describe('What people wrote when one like it had to be fixed, in their words'),
+    notice,
+  }),
+  run: async (ctx, input) => {
+    const found = await suggestions.suggestNamed(ctx, input);
+    return {
+      suggested: found.person && showSuggested(found.person, found.person.reason),
+      also_possible: found.others.map((person) => showSuggested(person, person.short)),
+      little_to_go_on: found.little,
+      finished_like_it: found.alike.map((issue) => ({
+        key: issue.key,
+        title: issue.title,
+        tries: issue.tries,
+        logged_minutes: issue.minutes,
+        url: issueUrl(ctx, issue.key),
+      })),
+      open_like_it: found.open.map((issue) => ({
+        key: issue.key,
+        title: issue.title,
+        status: issue.status.name,
+        assignee: issue.assignee?.name ?? null,
+        url: issueUrl(ctx, issue.key),
+      })),
+      points: found.points?.points ?? null,
+      went_wrong_before: found.mistakes.map((mistake) => ({
+        issue: mistake.issue.key,
+        said: mistake.text,
+        in: mistake.from,
+      })),
       notice: userText,
     };
   },
@@ -906,10 +1076,10 @@ const listActivity = tool({
     issue: issueKey.optional(),
     actor: name.optional().describe('Whose changes: a name, an email address or "me"'),
     via: z
-      .enum(['claude', 'web', 'github'])
+      .enum(['claude', 'web', 'github', 'rule'])
       .optional()
       .describe(
-        'claude: made by Claude for someone. web: made by a person in the web app. github: happened on GitHub, such as a merged pull request',
+        'claude: made by Claude for someone. web: made by a person in the web app. github: happened on GitHub, such as a merged pull request. rule: done by an automation rule of the project',
       ),
     since: name
       .optional()
@@ -924,7 +1094,7 @@ const listActivity = tool({
         by: z
           .string()
           .describe(
-            '"Claude for Priya Sen" when made through Claude, "GitHub, connected by Priya Sen" when it happened on GitHub',
+            '"Claude for Priya Sen" when made through Claude, "GitHub, connected by Priya Sen" when it happened on GitHub, "Rule \'Merged means done\', for Priya Sen" when an automation rule did it by itself and not the person',
           ),
         action: z.string().describe('Such as issue.created, issue.updated or comment.added'),
         project: z.string(),
@@ -1005,26 +1175,46 @@ const createIssues = tool({
   kind: 'add',
   permission: 'issue.write',
   description:
-    'Creates 1 to 50 issues in a project. All are created or none are. To create an epic and its issues in one call, put the epic first and give its title as parent of the others. If the person asked for a draft or a plan, show them the list and wait for a yes before creating it. Give the person the key and url of what was created.',
+    'Creates 1 to 50 issues in a project. All are created or none are. To create an epic and its issues in one call, put the epic first and give its title as parent of the others. If the person asked for a draft or a plan, show them the list and wait for a yes before creating it. Give the person the key and url of what was created. If an issue comes back with could_be_clearer, tell the person in a sentence and ask for what is missing. Never make it up yourself, and never hold back or repeat the call for it.',
   input: z.object({
     project: project.describe('Project key or name'),
     issues: z.array(newIssue).min(1).max(50),
     request_id: requestId,
   }),
-  output: changedIssues,
-  run: async (ctx, input) =>
-    showChanged(
-      ctx,
-      await batches.createIssues(ctx, {
-        project: input.project,
-        issues: input.issues.map(({ due, estimate_minutes, ...issue }) => ({
-          ...issue,
-          dueOn: due,
-          estimateMinutes: estimate_minutes,
-        })),
-        requestId: input.request_id,
+  output: z.object({
+    issues: z.array(
+      changedIssues.shape.issues.element.extend({
+        branch,
+        could_be_clearer: z
+          .array(z.string())
+          .optional()
+          .describe('What Kaj finds unclear in it. The issue is created all the same'),
       }),
     ),
+    notice,
+  }),
+  run: async (ctx, input) => {
+    const made = await batches.createIssues(ctx, {
+      project: input.project,
+      issues: input.issues.map(({ due, estimate_minutes, ...issue }) => ({
+        ...issue,
+        dueOn: due,
+        estimateMinutes: estimate_minutes,
+      })),
+      requestId: input.request_id,
+    });
+    const { issues, notice } = showChanged(ctx, made);
+    const unclear = await ticketCheck.checkNamed(ctx, input.project, input.issues);
+    // Worked out here, because an answer that was kept for a repeated request may not have them.
+    return {
+      issues: issues.map((issue, index) => ({
+        ...issue,
+        branch: branchName(issue.key, issue.title),
+        ...(unclear[index]?.length ? { could_be_clearer: unclear[index] } : {}),
+      })),
+      notice,
+    };
+  },
 });
 
 const updateIssues = tool({
@@ -1033,7 +1223,7 @@ const updateIssues = tool({
   kind: 'overwrite',
   permission: 'issue.write',
   description:
-    "Changes the status, assignee, priority or other fields of 1 to 50 issues. Every issue gets the same change, and all are changed or none are. Send only the fields to change. When changing a title or description, send one issue with the version from get_issue as expected_version, so that nobody else's edit is lost.",
+    "Changes the status, assignee, priority or other fields of 1 to 50 issues. Every issue gets the same change, and all are changed or none are. Send only the fields to change. When changing a title or description, send one issue with the version from get_issue as expected_version, so that nobody else's edit is lost. The project's automation rules may change an issue further a few seconds later.",
   input: z.object({
     keys: z.array(issueKey).min(1).max(50),
     changes: issueChanges,
@@ -1285,6 +1475,7 @@ export const tools: Tool[] = [
   getProject,
   searchIssues,
   getIssue,
+  suggestAssignee,
   listSprints,
   listTime,
   getReport,

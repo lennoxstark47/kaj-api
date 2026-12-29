@@ -1,5 +1,6 @@
 import type { Tx } from '../db/client.js';
 import { activity } from '../db/schema.js';
+import { noticeChange } from './automation/events.js';
 import type { Ctx } from './context.js';
 
 type Change = {
@@ -13,17 +14,23 @@ type Change = {
   newValue?: unknown;
 };
 
-/** Records a change. It needs the transaction that makes the change, so neither exists alone. */
+/** Records a change, and starts the rules that wait for it. It needs the transaction that makes the change, so neither exists alone. */
 export async function record(
   tx: Tx,
-  ctx: Pick<Ctx, 'workspaceId' | 'userId' | 'accessTokenId' | 'requestId'>,
+  ctx: Pick<Ctx, 'workspaceId' | 'userId' | 'accessTokenId' | 'requestId' | 'automation'>,
   change: Change,
 ) {
-  await tx.insert(activity).values({
-    workspaceId: ctx.workspaceId,
-    actorId: ctx.userId,
-    accessTokenId: ctx.accessTokenId,
-    requestId: ctx.requestId,
-    ...change,
-  });
+  const [row] = await tx
+    .insert(activity)
+    .values({
+      workspaceId: ctx.workspaceId,
+      actorId: ctx.userId,
+      accessTokenId: ctx.accessTokenId,
+      automationRuleId: ctx.automation?.ruleId ?? null,
+      requestId: ctx.requestId,
+      ...change,
+    })
+    .returning({ id: activity.id });
+  await noticeChange(tx, ctx, change, row!.id);
+  return row!.id;
 }

@@ -9,6 +9,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgPolicy,
   pgTable,
   text,
@@ -17,6 +18,16 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { z } from 'zod';
+import type {
+  draftChoices,
+  draftedProject,
+  RuleAction,
+  RuleCondition,
+  RuleTrigger,
+} from '../contract/index.js';
+import type { OwnChoice } from '../services/ai/models.js';
+import type { RunDetails } from '../services/automation/details.js';
 
 /**
  * Every tenant table has workspace_id, a policy, and links that include workspace_id.
@@ -180,6 +191,12 @@ export const projects = pgTable(
     archivedAt: at('archived_at'),
     timeSharedFrom: at('time_shared_from'),
     timesheetApproval: boolean('timesheet_approval').notNull().default(false),
+    /** Whether Kaj says what could be clearer in a new issue. */
+    ticketCheck: boolean('ticket_check').notNull().default(true),
+    /** open: any status to any other. restricted: only the moves in workflow_transitions. */
+    workflow: text('workflow', { enum: ['open', 'restricted'] })
+      .notNull()
+      .default('open'),
     /** Raised whenever the board or the workflow is saved, so two people can't save over each other. */
     settingsVersion: integer('settings_version').notNull().default(1),
   },
@@ -193,6 +210,7 @@ export const projects = pgTable(
     }),
     inWorkspace(),
     check('projects_key_format', sql`key ~ '^[A-Z][A-Z0-9]{1,9}$'`),
+    check('projects_workflow', sql`workflow in ('open', 'restricted')`),
   ],
 );
 
@@ -268,9 +286,13 @@ export const statuses = pgTable(
     position: integer('position').notNull(),
     /** Empty when the status isn't on the board. Its issues then show only in lists and search. */
     columnId: uuid('column_id'),
+    /** Its place on the workflow canvas, for everyone. Both empty until someone saves the drawing. */
+    canvasX: integer('canvas_x'),
+    canvasY: integer('canvas_y'),
   },
   (t) => [
     unique('statuses_workspace_id').on(t.workspaceId, t.id),
+    unique('statuses_project_id').on(t.projectId, t.id),
     // Claude finds a status by its name, so two can't differ only in their capitals.
     uniqueIndex('statuses_project_name').on(t.projectId, sql`lower(${t.name})`),
     index('statuses_project').on(t.projectId, t.position),
@@ -286,6 +308,73 @@ export const statuses = pgTable(
     }),
     inWorkspace(),
     check('statuses_category', sql`category in ('todo', 'active', 'done')`),
+    check('statuses_canvas', sql`(canvas_x is null) = (canvas_y is null)`),
+  ],
+);
+
+/**
+ * The moves a restricted workflow allows. An empty from_status_id means any status, which is used
+ * only when no exact move fits.
+ */
+export const workflowTransitions = pgTable(
+  'workflow_transitions',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    /** What people call it, such as "Start work". Empty when it has no name. */
+    name: text('name'),
+    /** Empty for "any status". */
+    fromStatusId: uuid('from_status_id'),
+    toStatusId: uuid('to_status_id').notNull(),
+    who: text('who', { enum: ['anyone', 'assignee', 'managers'] })
+      .notNull()
+      .default('anyone'),
+    /** Any of assignee, points, estimate, due, description. */
+    requiredFields: text('required_fields')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    subtasksDone: boolean('subtasks_done').notNull().default(false),
+  },
+  (t) => [
+    unique('workflow_transitions_workspace_id').on(t.workspaceId, t.id),
+    // One row for each pair, and one for each "any" and to. Two partial indexes, because an empty
+    // value never equals another, so a plain unique would allow the same "any" move twice.
+    uniqueIndex('workflow_transitions_pair')
+      .on(t.projectId, t.fromStatusId, t.toStatusId)
+      .where(sql`from_status_id is not null`),
+    uniqueIndex('workflow_transitions_any')
+      .on(t.projectId, t.toStatusId)
+      .where(sql`from_status_id is null`),
+    index('workflow_transitions_project').on(t.projectId),
+    foreignKey({
+      name: 'workflow_transitions_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    // Both ends are statuses of the same project.
+    foreignKey({
+      name: 'workflow_transitions_from',
+      columns: [t.projectId, t.fromStatusId],
+      foreignColumns: [statuses.projectId, statuses.id],
+    }),
+    foreignKey({
+      name: 'workflow_transitions_to',
+      columns: [t.projectId, t.toStatusId],
+      foreignColumns: [statuses.projectId, statuses.id],
+    }),
+    inWorkspace(),
+    check('workflow_transitions_who', sql`who in ('anyone', 'assignee', 'managers')`),
+    check(
+      'workflow_transitions_not_itself',
+      sql`from_status_id is null or from_status_id <> to_status_id`,
+    ),
+    check(
+      'workflow_transitions_fields',
+      sql`required_fields <@ array['assignee', 'points', 'estimate', 'due', 'description']::text[]`,
+    ),
   ],
 );
 
@@ -546,6 +635,8 @@ export const comments = pgTable(
     body: text('body').notNull(),
     /** Set when it was written through Claude. */
     accessTokenId: uuid('access_token_id'),
+    /** Set when a rule wrote it, for its author. */
+    automationRuleId: uuid('automation_rule_id'),
     editedAt: at('edited_at'),
     deletedAt: at('deleted_at'),
   },
@@ -560,6 +651,11 @@ export const comments = pgTable(
       name: 'comments_author',
       columns: [t.workspaceId, t.authorId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'comments_rule',
+      columns: [t.workspaceId, t.automationRuleId],
+      foreignColumns: [automationRules.workspaceId, automationRules.id],
     }),
     foreignKey({
       name: 'comments_token',
@@ -663,6 +759,100 @@ export const timesheets = pgTable(
   ],
 );
 
+/**
+ * When one thing happens, if all conditions are true, do these actions. trigger, conditions and
+ * actions follow the schemas in contract/ and hold ids, so renaming a status breaks nothing.
+ */
+export const automationRules = pgTable(
+  'automation_rules',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    /** Rules run in this order. */
+    position: integer('position').notNull(),
+    trigger: jsonb('trigger').$type<RuleTrigger>().notNull(),
+    conditions: jsonb('conditions').$type<RuleCondition[]>().notNull(),
+    actions: jsonb('actions').$type<RuleAction[]>().notNull(),
+    enabled: boolean('enabled').notNull(),
+    /** Since when. What happened before doesn't start it. */
+    enabledAt: at('enabled_at'),
+    /** Whoever turned it on or last changed it. It never does what they can't do now. */
+    actsFor: uuid('acts_for').notNull(),
+    changedAt: at('changed_at').notNull().defaultNow(),
+    /** Kaj turned it off: its person can't any more, a status is gone, or it kept being refused. */
+    pausedReason: text('paused_reason', { enum: ['person', 'status', 'failures'] }),
+    pausedAt: at('paused_at'),
+    /** Refusals in a row. */
+    failures: integer('failures').notNull().default(0),
+    version: integer('version').notNull().default(1),
+    /** Kept, because history points to it. */
+    removedAt: at('removed_at'),
+  },
+  (t) => [
+    unique('automation_rules_workspace_id').on(t.workspaceId, t.id),
+    index('automation_rules_project').on(t.projectId, t.position),
+    index('automation_rules_person').on(t.workspaceId, t.actsFor),
+    foreignKey({
+      name: 'automation_rules_project_link',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'automation_rules_acts_for',
+      columns: [t.workspaceId, t.actsFor],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('automation_rules_reason', sql`paused_reason in ('person', 'status', 'failures')`),
+    check('automation_rules_paused', sql`(paused_reason is null) = (paused_at is null)`),
+    check(
+      'automation_rules_on',
+      sql`not enabled or (enabled_at is not null and paused_at is null)`,
+    ),
+    check('automation_rules_removed', sql`removed_at is null or not enabled`),
+  ],
+);
+
+/** What a rule did about one event. Kept for 90 days. Holds ids and field names, never titles. */
+export const automationRuns = pgTable(
+  'automation_runs',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    ruleId: uuid('rule_id').notNull(),
+    issueId: uuid('issue_id').notNull(),
+    /** What happened. With the rule it is unique, so a repeated job does nothing. */
+    eventId: uuid('event_id').notNull(),
+    /** Shared by rules that started each other. */
+    chainId: uuid('chain_id').notNull(),
+    step: integer('step').notNull(),
+    result: text('result', { enum: ['done', 'nothing', 'refused', 'stopped'] }).notNull(),
+    details: jsonb('details').$type<RunDetails>().notNull(),
+  },
+  (t) => [
+    unique('automation_runs_rule_event').on(t.ruleId, t.eventId),
+    index('automation_runs_rule').on(t.ruleId, t.createdAt),
+    index('automation_runs_workspace').on(t.workspaceId, t.createdAt),
+    index('automation_runs_chain').on(t.chainId),
+    foreignKey({
+      name: 'automation_runs_rule_link',
+      columns: [t.workspaceId, t.ruleId],
+      foreignColumns: [automationRules.workspaceId, automationRules.id],
+    }),
+    foreignKey({
+      name: 'automation_runs_issue',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    inWorkspace(),
+    check('automation_runs_result', sql`result in ('done', 'nothing', 'refused', 'stopped')`),
+  ],
+);
+
 export const activity = pgTable(
   'activity',
   {
@@ -677,6 +867,8 @@ export const activity = pgTable(
     accessTokenId: uuid('access_token_id'),
     /** Set when it happened on GitHub. The person is then the one who connected the account. */
     githubInstallationId: uuid('github_installation_id'),
+    /** Set when a rule did it. The person is then the one it acts for. */
+    automationRuleId: uuid('automation_rule_id'),
     requestId: uuid('request_id').notNull(),
     action: text('action').notNull(),
     field: text('field'),
@@ -705,6 +897,11 @@ export const activity = pgTable(
       name: 'activity_github',
       columns: [t.workspaceId, t.githubInstallationId],
       foreignColumns: [githubInstallations.workspaceId, githubInstallations.id],
+    }),
+    foreignKey({
+      name: 'activity_rule',
+      columns: [t.workspaceId, t.automationRuleId],
+      foreignColumns: [automationRules.workspaceId, automationRules.id],
     }),
     foreignKey({
       name: 'activity_token',
@@ -861,6 +1058,8 @@ export const pullRequests = pgTable(
     /** From before GitHub was asked. An answer that was asked for earlier is out of date. */
     readAt: at('read_at').notNull(),
     checksReadAt: at('checks_read_at').notNull(),
+    /** When the results of its earlier commits were read. Empty until then, which happens once. */
+    triesReadAt: at('tries_read_at'),
   },
   (t) => [
     unique('pull_requests_workspace_id').on(t.workspaceId, t.id),
@@ -901,6 +1100,34 @@ export const pullRequestCommits = pgTable(
       foreignColumns: [pullRequests.workspaceId, pullRequests.id],
     }),
     inWorkspace(),
+  ],
+);
+
+/**
+ * How each commit did: its tests ended, or a reviewer wanted changes. GitHub only says how a pull
+ * request is now, so without this nobody could tell whether it was right the first time.
+ */
+export const pullRequestTries = pgTable(
+  'pull_request_tries',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    /** Can be one that is no longer in the branch, because it was rewritten. */
+    commit: text('commit').notNull(),
+    result: text('result', { enum: ['passed', 'failed', 'changes'] }).notNull(),
+    happenedAt: at('happened_at').notNull(),
+  },
+  (t) => [
+    unique('pull_request_tries_commit').on(t.pullRequestId, t.commit),
+    foreignKey({
+      name: 'pull_request_tries_link',
+      columns: [t.workspaceId, t.pullRequestId],
+      foreignColumns: [pullRequests.workspaceId, pullRequests.id],
+    }),
+    inWorkspace(),
+    check('pull_request_tries_result', sql`result in ('passed', 'failed', 'changes')`),
   ],
 );
 
@@ -948,8 +1175,10 @@ export const githubSignIns = pgTable(
     stateHash: text('state_hash').notNull().unique(),
     /** The browser that started it. */
     sessionHash: text('session_hash').notNull(),
-    /** Empty while they choose repositories, and set while they sign in to prove who they are. */
+    /** Set while they sign in to prove who they are, for the one that they just chose. */
     installationId: githubId('installation_id'),
+    /** They sign in without naming one, and Kaj looks for what waits for them. */
+    finding: boolean('finding').notNull().default(false),
     expiresAt: at('expires_at').notNull(),
   },
   (t) => [
@@ -958,6 +1187,90 @@ export const githubSignIns = pgTable(
       columns: [t.workspaceId, t.userId],
       foreignColumns: [memberships.workspaceId, memberships.userId],
     }),
+    inWorkspace(),
+  ],
+);
+
+/** One row for each workspace that has opened the page. Without one, AI is off. */
+export const aiSettings = pgTable(
+  'ai_settings',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId()
+      .references(() => workspaces.id)
+      .unique(),
+    enabled: boolean('enabled').notNull().default(false),
+    /** Its OpenRouter key. See services/ai/key.ts. Never in an answer, a log or an export. */
+    keyEncrypted: text('key_encrypted'),
+    keySetBy: uuid('key_set_by'),
+    keySetAt: at('key_set_at'),
+    monthlyLimitCents: integer('monthly_limit_cents').notNull().default(500),
+    /** Empty where Kaj's own choice for each job is used. */
+    models: jsonb('models').$type<OwnChoice>().notNull().default({}),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'ai_settings_key_set_by',
+      columns: [t.workspaceId, t.keySetBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('ai_settings_on', sql`not enabled or key_encrypted is not null`),
+    check(
+      'ai_settings_key',
+      sql`(key_encrypted is null) = (key_set_by is null) and (key_encrypted is null) = (key_set_at is null)`,
+    ),
+    check('ai_settings_limit', sql`monthly_limit_cents between 0 and 100000`),
+  ],
+);
+
+/** What was asked and what it cost. Never the text or the answer. */
+export const aiRequests = pgTable(
+  'ai_requests',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    userId: uuid('user_id').notNull(),
+    job: text('job').notNull(),
+    model: text('model').notNull(),
+    tokensIn: integer('tokens_in').notNull().default(0),
+    tokensOut: integer('tokens_out').notNull().default(0),
+    /** Dollars. The most it can cost while it is waiting, or if nobody knows. */
+    cost: numeric('cost', { precision: 14, scale: 10 }).notNull(),
+    result: text('result', { enum: ['waiting', 'done', 'shape', 'refused', 'failed'] }).notNull(),
+    milliseconds: integer('milliseconds'),
+  },
+  (t) => [
+    index('ai_requests_month').on(t.workspaceId, t.createdAt),
+    foreignKey({
+      name: 'ai_requests_person',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('ai_requests_cost', sql`cost >= 0`),
+    check('ai_requests_result', sql`result in ('waiting', 'done', 'shape', 'refused', 'failed')`),
+  ],
+);
+
+/** Answers that were paid for once, found by a keyed hash of the question. Kept for 30 days. */
+export const aiAnswers = pgTable(
+  'ai_answers',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    fingerprint: text('fingerprint').notNull(),
+    job: text('job').notNull(),
+    answer: jsonb('answer').notNull(),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    unique('ai_answers_question').on(t.workspaceId, t.fingerprint),
+    index('ai_answers_expires').on(t.expiresAt),
     inWorkspace(),
   ],
 );
@@ -971,10 +1284,105 @@ export const githubDeliveries = pgTable('github_deliveries', {
   createdAt: createdAt(),
 }).enableRLS();
 
-/** Who installed the app, according to GitHub's signed message. Kept for a day, to connect with. */
+/**
+ * Who installed the app, according to GitHub's signed message, and who had asked an owner for it. Kept
+ * for a day, to connect with, or for 30 days when someone had asked, because they weren't there.
+ */
 export const githubNewInstallations = pgTable('github_new_installations', {
   installationId: githubId('installation_id').primaryKey(),
   createdAt: createdAt(),
   accountName: text('account_name').notNull(),
   installedBy: githubId('installed_by').notNull(),
+  requestedBy: githubId('requested_by'),
 }).enableRLS();
+
+/**
+ * A project drafted from documents, for the person who made it, until it is created, discarded or 7
+ * days old. The files are never here, and neither is their text: only the sentences that the draft
+ * names as its sources.
+ */
+/** Files that people added to issues. Their bytes are in S3 or on a disk, under the ids of the row. */
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    projectId: uuid('project_id').notNull(),
+    /** Empty while its issue is still being written. */
+    issueId: uuid('issue_id'),
+    addedBy: uuid('added_by').notNull(),
+    name: text('name').notNull(),
+    /** From its content, not from what the browser said. Empty until the first part is here. */
+    type: text('type'),
+    bytes: integer('bytes').notNull(),
+    /** Parts come in order. With the last one, the file is ready. */
+    partsReceived: integer('parts_received').notNull().default(0),
+    /** What the storage needs to put the parts together. Empty for a file in one part, and once it is ready. */
+    upload: jsonb('upload').$type<{ id: string; tags: string[] }>(),
+    readyAt: at('ready_at'),
+    removedAt: at('removed_at'),
+    removedBy: uuid('removed_by'),
+  },
+  (t) => [
+    index('attachments_issue').on(t.issueId, t.createdAt),
+    foreignKey({
+      name: 'attachments_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'attachments_issue_link',
+      columns: [t.workspaceId, t.issueId],
+      foreignColumns: [issues.workspaceId, issues.id],
+    }),
+    foreignKey({
+      name: 'attachments_person',
+      columns: [t.workspaceId, t.addedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'attachments_remover',
+      columns: [t.workspaceId, t.removedBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    inWorkspace(),
+    check('attachments_bytes', sql`bytes > 0`),
+    check('attachments_ready', sql`ready_at is null or type is not null`),
+    check('attachments_removed', sql`(removed_at is null) = (removed_by is null)`),
+  ],
+);
+
+export const projectDrafts = pgTable(
+  'project_drafts',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    createdBy: uuid('created_by').notNull(),
+    name: text('name').notNull(),
+    key: text('key').notNull(),
+    state: text('state').$type<'reading' | 'ready' | 'failed'>().notNull().default('reading'),
+    /** Kaj's own words for people. */
+    problem: text('problem'),
+    draft: jsonb('draft').$type<z.infer<typeof draftedProject>>(),
+    choices: jsonb('choices')
+      .$type<z.infer<typeof draftChoices>>()
+      .notNull()
+      .default({ unticked: [], added: [], dismissed: [], answers: {} }),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'project_drafts_person',
+      columns: [t.workspaceId, t.createdBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    index('project_drafts_expires').on(t.expiresAt),
+    index('project_drafts_mine').on(t.workspaceId, t.createdBy),
+    inWorkspace(),
+    check('project_drafts_state', sql`state in ('reading', 'ready', 'failed')`),
+    check('project_drafts_draft', sql`(state = 'ready') = (draft is not null)`),
+    check('project_drafts_problem', sql`(state = 'failed') = (problem is not null)`),
+  ],
+);

@@ -1,25 +1,39 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
+import * as ai from '../services/ai/settings.js';
 import * as auth from '../services/auth.js';
+import * as rules from '../services/automation/rules.js';
+import * as ruleLog from '../services/automation/log.js';
 import * as boardSettings from '../services/board-settings.js';
 import * as changes from '../services/changes.js';
+import { catchUpOnDiscussion } from '../services/catch-up/discussion.js';
+import { catchUp } from '../services/catch-up/known.js';
 import * as comments from '../services/comments.js';
+import * as files from '../services/files/attachments.js';
+import { partBytes } from '../services/files/shown.js';
 import * as github from '../services/github/connect.js';
 import * as linking from '../services/github/linking.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
 import * as people from '../services/people.js';
+import { mostBytes } from '../services/documents/reading.js';
+import * as drafts from '../services/project-drafts/drafts.js';
 import * as projectMembers from '../services/project-members.js';
 import * as projects from '../services/projects.js';
 import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
 import * as sprints from '../services/sprints.js';
+import * as suggestions from '../services/suggestions/suggest.js';
+import * as ticketCheck from '../services/ticket-check/check.js';
+import { writeForMe } from '../services/ticket-check/write.js';
 import * as time from '../services/time.js';
 import * as timesheets from '../services/timesheets.js';
 import * as tokens from '../services/tokens.js';
+import * as workflow from '../services/workflow.js';
 import { publicRoute, sessionRoute, workspaceRoute, type Route } from './route.js';
 
 const keyParam = z.object({ key: z.string() });
+const partParams = z.object({ id: z.uuid(), part: z.coerce.number().int().min(1).max(200) });
 const idParam = z.object({ id: z.uuid() });
 const linkParams = z.object({ key: z.string(), id: z.uuid() });
 const keyAndIdParams = z.object({ key: z.string(), id: z.uuid() });
@@ -228,6 +242,26 @@ export const routes: Route[] = [
     ({ params }, ctx) => people.withdrawInvitation(ctx, params.id),
   ),
 
+  // AI
+  workspaceRoute(
+    'get',
+    '/ai/settings',
+    'workspace.integrations',
+    { summary: 'Whether AI is on, its models, and what it cost', response: c.aiSettings },
+    (_call, ctx) => ai.getAiSettings(ctx),
+  ),
+  workspaceRoute(
+    'patch',
+    '/ai/settings',
+    'workspace.integrations',
+    {
+      summary: 'Turn AI on or off, replace the key, change the models or the limit',
+      body: c.updateAiSettingsBody,
+      response: c.aiSettings,
+    },
+    ({ body }, ctx) => ai.updateAiSettings(ctx, body),
+  ),
+
   // GitHub
   workspaceRoute(
     'get',
@@ -253,6 +287,17 @@ export const routes: Route[] = [
       response: c.githubAddress,
     },
     ({ body, cookie }, ctx) => github.startSigningIn(ctx, cookie.token!, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/github/finish',
+    'workspace.integrations',
+    {
+      summary: 'After an owner approved a request, or after stopping halfway: where to sign in',
+      body: c.finishGithubBody,
+      response: c.githubAddress,
+    },
+    ({ body, cookie }, ctx) => github.startFinishing(ctx, cookie.token!, body),
   ),
   workspaceRoute(
     'post',
@@ -308,6 +353,84 @@ export const routes: Route[] = [
     },
     ({ body }, ctx) => projects.createProject(ctx, body),
   ),
+  // Projects from documents. Each draft is only for the person who made it.
+  workspaceRoute(
+    'post',
+    '/project-drafts/files',
+    'project.create',
+    {
+      summary: 'Read a document. Its text is kept in memory for an hour, and the file not at all',
+      upload: mostBytes,
+      body: c.documentUpload,
+      response: c.readFile,
+      status: 201,
+    },
+    ({ body }, ctx) => drafts.readUpload(ctx, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/project-drafts/files/:id',
+    'project.create',
+    { summary: 'Forget a document that was read', params: idParam },
+    ({ params }, ctx) => drafts.forgetUpload(ctx, params.id),
+  ),
+  workspaceRoute(
+    'get',
+    '/project-drafts',
+    'project.create',
+    { summary: 'List your drafts of projects', response: z.array(c.projectDraftSummary) },
+    (_call, ctx) => drafts.listDrafts(ctx),
+  ),
+  workspaceRoute(
+    'post',
+    '/project-drafts',
+    'project.create',
+    {
+      summary: 'Draft a project from documents that were read. Read it again until it is ready',
+      body: c.draftProjectBody,
+      response: c.projectDraft,
+      status: 201,
+    },
+    ({ body }, ctx) => drafts.startDraft(ctx, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/project-drafts/:id',
+    'project.create',
+    { summary: 'Read one of your drafts', params: idParam, response: c.projectDraft },
+    ({ params }, ctx) => drafts.getDraft(ctx, params.id),
+  ),
+  workspaceRoute(
+    'put',
+    '/project-drafts/:id/choices',
+    'project.create',
+    {
+      summary: 'Keep what you ticked, answered and dismissed',
+      params: idParam,
+      body: c.draftChoices,
+    },
+    ({ params, body }, ctx) => drafts.saveChoices(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/project-drafts/:id/create',
+    'project.create',
+    {
+      summary: 'Create the project with what is ticked, all of it or nothing',
+      params: idParam,
+      body: c.createDraftedBody,
+      response: c.createdProject,
+      status: 201,
+    },
+    ({ params, body }, ctx) => drafts.createFromDraft(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/project-drafts/:id',
+    'project.create',
+    { summary: 'Discard one of your drafts', params: idParam },
+    ({ params }, ctx) => drafts.discardDraft(ctx, params.id),
+  ),
   workspaceRoute(
     'get',
     '/projects/:key',
@@ -350,6 +473,98 @@ export const routes: Route[] = [
       response: c.boardSettings,
     },
     ({ params, body }, ctx) => boardSettings.saveBoardSettings(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/workflow',
+    'project.settings',
+    {
+      summary: 'Whether the workflow is open or restricted, and the moves it allows',
+      params: keyParam,
+      response: c.workflowSettings,
+    },
+    ({ params }, ctx) => workflow.getWorkflow(ctx, params.key),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/workflow',
+    'project.settings',
+    {
+      summary:
+        'Replace the workflow and its moves. 409 if someone else saved while you were working',
+      params: keyParam,
+      body: c.saveWorkflowBody,
+      response: c.workflowSettings,
+    },
+    ({ params, body }, ctx) => workflow.saveWorkflow(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'get',
+    '/projects/:key/rules',
+    'automation.view',
+    {
+      summary:
+        'The automation rules of a project in the order they run, and what they can refer to',
+      params: keyParam,
+      response: c.ruleList,
+    },
+    ({ params }, ctx) => rules.listRules(ctx, params.key),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/rules',
+    'automation.manage',
+    {
+      summary: 'Create a rule. It acts for you, and can only do what you can',
+      params: keyParam,
+      body: c.createRuleBody,
+      response: c.rule,
+      status: 201,
+    },
+    ({ params, body }, ctx) => rules.createRule(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'put',
+    '/projects/:key/rules/order',
+    'automation.manage',
+    {
+      summary: 'Change the order in which rules run. Send every rule',
+      params: keyParam,
+      body: c.ruleOrderBody,
+      response: c.ruleList,
+    },
+    ({ params, body }, ctx) => rules.orderRules(ctx, params.key, body.rules),
+  ),
+  workspaceRoute(
+    'patch',
+    '/rules/:id',
+    'automation.manage',
+    {
+      summary: 'Change a rule, or turn it on or off. It then acts for you',
+      params: idParam,
+      body: c.updateRuleBody,
+      response: c.rule,
+    },
+    ({ params, body }, ctx) => rules.updateRule(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/rules/:id',
+    'automation.manage',
+    { summary: 'Remove a rule. History keeps its name', params: idParam },
+    ({ params }, ctx) => rules.removeRule(ctx, params.id),
+  ),
+  workspaceRoute(
+    'get',
+    '/rules/:id/runs',
+    'automation.view',
+    {
+      summary: 'What a rule did in the last 90 days, newest first',
+      params: idParam,
+      query: c.ruleRunsQuery,
+      response: c.ruleRuns,
+    },
+    ({ params, query }, ctx) => ruleLog.listRuns(ctx, params.id, query),
   ),
   workspaceRoute(
     'get',
@@ -414,6 +629,67 @@ export const routes: Route[] = [
       response: c.backlog,
     },
     ({ params }, ctx) => sprints.getBacklog(ctx, params.key),
+  ),
+  // Both read, but with "post", because servers write addresses in their logs and titles don't belong there.
+  workspaceRoute(
+    'post',
+    '/projects/:key/suggestions',
+    'suggestion.view',
+    {
+      summary: 'Who could take an issue and why, and issues like it',
+      params: keyParam,
+      body: c.suggestionsBody,
+      response: c.suggestions,
+    },
+    ({ params, body }, ctx) => suggestions.suggest(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/suggestions/backlog',
+    'suggestion.view',
+    {
+      summary: 'Who could take each issue in a sprint or the backlog that nobody has',
+      params: keyParam,
+      body: c.backlogSuggestionsBody,
+      response: c.backlogSuggestions,
+    },
+    ({ params, body }, ctx) => suggestions.suggestForList(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/ticket-check',
+    'issue.write',
+    {
+      summary: 'What could be clearer in an issue before it is created',
+      params: keyParam,
+      body: c.ticketCheckBody,
+      response: c.ticketCheck,
+    },
+    ({ params, body }, ctx) => ticketCheck.check(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/ticket-check/translated',
+    'ai.use',
+    {
+      summary: 'The same for an issue in another language. AI translates it for the check',
+      params: keyParam,
+      body: c.ticketCheckBody,
+      response: c.ticketCheck,
+    },
+    ({ params, body }, ctx) => ticketCheck.checkTranslated(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'post',
+    '/projects/:key/ticket-check/write',
+    'ai.use',
+    {
+      summary: 'Draft a “done when” line, or split a paragraph, with AI',
+      params: keyParam,
+      body: c.writeForMeBody,
+      response: c.writtenForMe,
+    },
+    ({ params, body }, ctx) => writeForMe(ctx, params.key, body),
   ),
   workspaceRoute(
     'get',
@@ -569,6 +845,76 @@ export const routes: Route[] = [
       response: c.issueActivity,
     },
     ({ params, query }, ctx) => issueViews.getIssueActivity(ctx, params.key, query),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/catch-up',
+    'project.view',
+    {
+      summary: 'Where an issue stands: what it waits for, and what changed last',
+      params: keyParam,
+      response: c.catchUp,
+    },
+    ({ params }, ctx) => catchUp(ctx, params.key),
+  ),
+  workspaceRoute(
+    'post',
+    '/issues/:key/catch-up/discussion',
+    'ai.use',
+    {
+      summary: 'What a long discussion decided and left open, read by AI',
+      params: keyParam,
+      response: c.catchUpDiscussion,
+    },
+    ({ params }, ctx) => catchUpOnDiscussion(ctx, params.key),
+  ),
+  // Files on issues. They come in parts, because servers on the way refuse large requests.
+  workspaceRoute(
+    'post',
+    '/projects/:key/attachments',
+    'issue.write',
+    {
+      summary: 'Begin to attach a file, to an issue or to one that is still being written',
+      params: keyParam,
+      body: c.newAttachmentBody,
+      response: c.startedAttachment,
+      status: 201,
+    },
+    ({ params, body }, ctx) => files.startAttachment(ctx, params.key, body),
+  ),
+  workspaceRoute(
+    'put',
+    '/attachments/:id/parts/:part',
+    'issue.write',
+    {
+      summary: 'Send one part of a file. The answer to the last part is the file',
+      params: partParams,
+      body: c.attachmentPart,
+      upload: partBytes,
+      part: true,
+      response: c.receivedPart,
+    },
+    ({ params, body }, ctx) => files.receivePart(ctx, params.id, params.part, body.bytes),
+  ),
+  workspaceRoute(
+    'get',
+    '/attachments/:id/file',
+    'project.view',
+    {
+      summary:
+        'The attached file itself, or a redirect to where it can be opened for a few minutes. Pictures can be shown, everything else is only saved',
+      params: idParam,
+      query: c.attachmentQuery,
+      attachment: true,
+    },
+    ({ params, query }, ctx) => files.readAttachment(ctx, params.id, query.download !== undefined),
+  ),
+  workspaceRoute(
+    'delete',
+    '/attachments/:id',
+    'issue.write',
+    { summary: 'Delete a file from an issue', params: idParam },
+    ({ params }, ctx) => files.removeAttachment(ctx, params.id),
   ),
   workspaceRoute(
     'post',

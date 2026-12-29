@@ -12,6 +12,7 @@ import {
   pullRequests,
 } from '../../db/schema.js';
 import { record } from '../activity.js';
+import { notice } from '../automation/events.js';
 import { addJobOnce, WaitUntil, type Job } from '../jobs.js';
 import { refreshInstallation } from './installations.js';
 import { findKeys } from './keys.js';
@@ -21,11 +22,12 @@ import {
   readCommits,
   readOpenPulls,
   readPull,
-  readReview,
+  readReviews,
   Moved,
   type Repository,
 } from './reading.js';
 import { githubSettings } from './settings.js';
+import { saveTries } from './tries.js';
 
 /*
  * Keeping pull requests as they are on GitHub, and linking them to the issues they name. GitHub is
@@ -33,9 +35,9 @@ import { githubSettings } from './settings.js';
  */
 
 export const mostIssues = 10;
-type Work = Pick<Job, 'id' | 'workspaceId'>;
+export type Work = Pick<Job, 'id' | 'workspaceId'>;
 
-const inside = <T>({ workspaceId }: Work, fn: (tx: Tx) => Promise<T>) =>
+export const inside = <T>({ workspaceId }: Work, fn: (tx: Tx) => Promise<T>) =>
   withWorkspace({ workspaceId, userId: null }, fn);
 
 /** A repository that can be read and that a project uses. */
@@ -81,7 +83,7 @@ export async function findSource(tx: Tx, githubId: number): Promise<Source | nul
 }
 
 /** Tries once more with the new name, if the repository was renamed. Empty when it is gone. */
-async function withCurrentName<T>(
+export async function withCurrentName<T>(
   work: Work,
   source: Source,
   read: (source: Source) => Promise<T>,
@@ -136,13 +138,14 @@ async function readAll(source: Source, number: number) {
     readAt,
     /** Only asked for when the pull request belongs to an issue. */
     more: async () => {
-      const [commits, review] = await Promise.all([
+      const [commits, reviews] = await Promise.all([
         readCommits(source, number),
-        readReview(source, number, pull.reviewAsked),
+        readReviews(source, number, pull.reviewAsked),
       ]);
       const checksReadAt = new Date();
-      const checks = await readChecks(source, pull.values.headCommit);
-      return { commits, review, checks, checksReadAt };
+      const { checks, tries } = await readChecks(source, pull.values.headCommit);
+      const { review } = reviews;
+      return { commits, review, checks, checksReadAt, tries: [...tries, ...reviews.tries] };
     },
   };
 }
@@ -171,7 +174,7 @@ async function savePull(
   tx: Tx,
   work: Work,
   { source: asked, pull, readAt }: Pick<Read, 'source' | 'pull' | 'readAt'>,
-  { commits, review, checks, checksReadAt }: Awaited<ReturnType<Read['more']>>,
+  { commits, review, checks, checksReadAt, tries }: Awaited<ReturnType<Read['more']>>,
 ) {
   const known = asked.projects.map((project) => project.id);
   await tx
@@ -194,6 +197,8 @@ async function savePull(
       repositoryId: source.id,
       number: pull.number,
       ...values,
+      // With one commit there is nothing earlier to ask about. Otherwise past-tries.ts does, later.
+      triesReadAt: pull.values.commitCount > 1 ? null : readAt,
     })
     .onConflictDoNothing()
     .returning();
@@ -227,6 +232,7 @@ async function savePull(
       })),
     );
   }
+  await saveTries(tx, { id, workspaceId: source.workspaceId }, tries);
 
   const about = inHistory(source.name, pull.number, pull.values.title);
   const note = (issue: { issueId: string; projectId: string }, action: string, gone = false) =>
@@ -245,17 +251,51 @@ async function savePull(
         ...(gone ? { oldValue: about } : { newValue: about }),
       },
     );
+  /** Rules answer what happened on GitHub, not what a person links by hand. */
+  type Started = 'pull_opened' | 'pull_merged' | 'pull_closed' | 'checks_failed';
+  const start = (issue: { issueId: string; projectId: string }, kind: Started, event?: string) =>
+    notice(
+      tx,
+      source,
+      issue.projectId,
+      [{ issue: issue.issueId, kind, pull: id, ...(event ? { event } : { first: 1 }) }],
+      pull.values,
+    );
   const { stayed, linked, unlinked } = await updateLinks(tx, source, id, pull.texts);
-  for (const issue of linked) await note(issue, 'linked');
+  const isOpen = pull.values.state === 'open' || pull.values.state === 'draft';
+  for (const issue of linked) {
+    await note(issue, 'linked');
+    // One that was opened and merged while Kaj was away is only merged: "opened" is over.
+    if (pull.values.state === 'merged') await start(issue, 'pull_merged');
+    if (isOpen) await start(issue, 'pull_opened');
+    if (isOpen && checks === 'failed') await start(issue, 'checks_failed');
+  }
   for (const issue of unlinked) await note(issue, 'unlinked', true);
   const now = pull.values.state;
   if (before && before.state !== now) {
     const wasOver = before.state === 'merged' || before.state === 'closed';
     const action = now === 'merged' || now === 'closed' ? now : wasOver ? 'reopened' : null;
-    if (action) for (const issue of stayed) await note(issue, action);
+    for (const issue of action ? stayed : []) {
+      const event = await note(issue, action!);
+      await start(
+        issue,
+        action === 'merged' ? 'pull_merged' : action === 'closed' ? 'pull_closed' : 'pull_opened',
+        event,
+      );
+    }
+  }
+  if (before && isOpen && failsNow(before, { ...pull.values, checks })) {
+    for (const issue of stayed) await start(issue, 'checks_failed', crypto.randomUUID());
   }
   return id;
 }
+
+/** Its checks failed since the last time, or failed again after a new commit. */
+const failsNow = (
+  before: { checks: string; headCommit: string },
+  now: { checks: string; headCommit: string },
+) =>
+  now.checks === 'failed' && (before.checks !== 'failed' || before.headCommit !== now.headCommit);
 
 /** Makes the links fit the keys. Those that a person added or removed stay as they are. */
 async function updateLinks(tx: Tx, source: Source, id: string, texts: (string | null)[]) {
@@ -335,7 +375,26 @@ export async function refreshPullRequest(
   });
 }
 
-/** The job after a message about checks. They change often, so nothing else is asked for. */
+const linkedIssues = (tx: Tx, source: Source, pullId: string) =>
+  tx
+    .select({ issueId: issues.id, projectId: issues.projectId })
+    .from(issuePullRequests)
+    .innerJoin(issues, eq(issues.id, issuePullRequests.issueId))
+    .where(
+      and(
+        eq(issuePullRequests.pullRequestId, pullId),
+        eq(issuePullRequests.removedByHand, false),
+        inArray(
+          issues.projectId,
+          source.projects.map((project) => project.id),
+        ),
+      ),
+    );
+
+/**
+ * The job after a message about checks. They change often, so nothing else is asked for. Those of an
+ * earlier commit change nothing that people see, but they are a try.
+ */
 export async function refreshChecks(
   job: Work,
   { repository, commit }: { repository: number; commit: string },
@@ -344,8 +403,13 @@ export async function refreshChecks(
   const source = await inside(job, (tx) => findSource(tx, repository));
   if (!source) return;
   const ending = and(eq(pullRequests.repositoryId, source.id), eq(pullRequests.headCommit, commit));
+  const containing = and(
+    eq(pullRequests.repositoryId, source.id),
+    sql`exists (select 1 from pull_request_commits c
+      where c.pull_request_id = ${pullRequests}.id and c.sha = ${commit})`,
+  );
   const waiting = await inside(job, async (tx) => {
-    if ((await tx.$count(pullRequests, ending)) > 0) return null;
+    if ((await tx.$count(pullRequests, or(ending, containing))) > 0) return null;
     // Perhaps the pull request itself is being read just now. Then this result must not get lost.
     const reading = await tx.$count(
       jobs,
@@ -364,13 +428,30 @@ export async function refreshChecks(
   if (waiting === 'reading') throw new WaitUntil(new Date(Date.now() + 10_000));
   await withCurrentName(job, source, async (current) => {
     const checksReadAt = new Date();
-    const checks = await readChecks(current, commit);
-    await inside(job, (tx) =>
-      tx
-        .update(pullRequests)
-        .set({ checks, checksReadAt })
-        .where(and(ending, lt(pullRequests.checksReadAt, checksReadAt))),
-    );
+    const { checks, tries } = await readChecks(current, commit);
+    await inside(job, async (tx) => {
+      const known = await tx
+        .select({ id: pullRequests.id, workspaceId: pullRequests.workspaceId })
+        .from(pullRequests)
+        .where(or(ending, containing));
+      for (const pull of known) await saveTries(tx, pull, tries);
+      const older = and(ending, lt(pullRequests.checksReadAt, checksReadAt));
+      const before = await tx.select().from(pullRequests).where(older).for('no key update');
+      await tx.update(pullRequests).set({ checks, checksReadAt }).where(older);
+      for (const pull of before) {
+        const isOpen = pull.state === 'open' || pull.state === 'draft';
+        if (!isOpen || !failsNow(pull, { ...pull, checks })) continue;
+        for (const { issueId, projectId } of await linkedIssues(tx, current, pull.id)) {
+          await notice(
+            tx,
+            current,
+            projectId,
+            [{ issue: issueId, kind: 'checks_failed', pull: pull.id }],
+            pull,
+          );
+        }
+      }
+    });
   });
 }
 

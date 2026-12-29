@@ -25,6 +25,10 @@ const env: NodeJS.ProcessEnv = {
   ...process.env,
   DATABASE_URL: db.app,
   DATABASE_ADMIN_URL: db.owner,
+  // Files on issues work at once, also with a .env from before they existed.
+  ...(process.env.S3_BUCKET || process.env.ATTACHMENTS_DIR
+    ? {}
+    : { ATTACHMENTS_DIR: '.attachments' }),
 };
 
 const run = (...args: string[]) =>

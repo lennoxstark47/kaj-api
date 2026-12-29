@@ -18,9 +18,12 @@ import {
   workspaces,
 } from '../db/schema.js';
 import { record } from './activity.js';
+import { aiIsOn } from './ai/settings.js';
+import { pauseRulesOf } from './automation/pausing.js';
 import { startSession, verifyPassword } from './auth.js';
 import type { Ctx } from './context.js';
 import { AppError, brokenUniqueRule, conflict, invalid, notFound } from './errors.js';
+import { mostFileBytes } from './files/attachments.js';
 import { canSendMail, sendMail } from './mail.js';
 import { can, permissionsInWorkspace, requirePermission } from './permissions.js';
 import { replaceLead, requireOtherManager } from './project-members.js';
@@ -32,18 +35,24 @@ const invitationLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
 export async function getWorkspace(ctx: Ctx) {
   requirePermission(ctx, 'workspace.view');
-  const [row] = await withWorkspace(ctx, (tx) =>
-    tx
+  const row = await withWorkspace(ctx, async (tx) => {
+    const [found] = await tx
       .select({
         slug: workspaces.slug,
         name: workspaces.name,
         timeZone: workspaces.timeZone,
         mcpEnabled: workspaces.mcpEnabled,
       })
-      .from(workspaces),
-  );
+      .from(workspaces);
+    return found && { ...found, ai: await aiIsOn(tx) };
+  });
   if (!row) throw notFound('This workspace');
-  return { ...row, role: ctx.workspaceRole, permissions: permissionsInWorkspace(ctx) };
+  return {
+    ...row,
+    mostFileBytes: mostFileBytes(),
+    role: ctx.workspaceRole,
+    permissions: permissionsInWorkspace(ctx),
+  };
 }
 
 /** Turning Claude off refuses every token at once. Turning it on again lets them back in. */
@@ -130,6 +139,7 @@ export async function updateMember(
       .update(memberships)
       .set({ role, deactivatedAt: active ? null : (before.deactivatedAt ?? new Date()) })
       .where(eq(memberships.id, before.id));
+    await pauseRulesOf(tx, ctx, userId);
     if (role !== before.role) {
       await record(tx, ctx, {
         action: 'person.role_changed',

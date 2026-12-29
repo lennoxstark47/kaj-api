@@ -13,6 +13,8 @@ WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# For attachments that are kept on this server. A new volume takes over who owns it.
+RUN mkdir -p /var/lib/kaj/files && chown node:node /var/lib/kaj/files
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=4 \

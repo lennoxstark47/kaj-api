@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { invite } from '../src/services/people.js';
 import {
   beginConnecting,
@@ -17,7 +17,13 @@ import {
   type World,
 } from './helpers/world.js';
 
-type Request = { path: string; body?: object };
+type Request = {
+  path: string;
+  body?: object;
+  file?: { name: string; text: string };
+  /** One part of an attached file. */
+  part?: string;
+};
 
 /**
  * One case for every route in a workspace. The expected answers come from "People and roles" in the
@@ -78,6 +84,17 @@ async function newComment(world: World) {
   return `${world.base}/comments/${(body as { id: string }).id}`;
 }
 
+/** A file that the developer began to attach, and sent if "whole". */
+async function newAttachment(world: World, whole: boolean) {
+  const { key } = await newIssue(world);
+  const { body } = await world.developer
+    .post(`${world.base}/projects/MED/attachments`, { name: 'notes.txt', bytes: 5, issue: key })
+    .expect(201);
+  const path = `${world.base}/attachments/${(body as { id: string }).id}`;
+  if (whole) await world.developer.sendPart(`${path}/parts/1`, 'Hello').expect(200);
+  return path;
+}
+
 /** Time the developer logged. */
 export async function newEntry(world: World) {
   const { key } = await newIssue(world);
@@ -126,6 +143,53 @@ export async function newSprint(world: World, start = false) {
   return path;
 }
 
+const tasks = {
+  name: 'Tasks.md',
+  text: '# Booking\n- Add a visit\n- Move a visit\n- Cancel a visit',
+};
+/** A document that the developer chose. */
+export async function newFile(world: World, file = tasks) {
+  const path = `${world.base}/project-drafts/files`;
+  const { body } = await world.developer.upload(path, file.name, file.text).expect(201);
+  return (body as { id: string }).id;
+}
+let drafted = 0;
+export async function draftBody(world: World, fields: object = {}) {
+  return {
+    name: 'Clinic booking',
+    key: `CLN${(drafted += 1)}`,
+    files: [await newFile(world)],
+    sprintWeeks: 2,
+    startsOn: '2027-01-04',
+    sprintPoints: 24,
+    ...fields,
+  };
+}
+/** A draft that the developer made, once it is ready. No AI is asked for a list of tasks. */
+export async function newDraft(world: World, fields: object = {}) {
+  const path = `${world.base}/project-drafts`;
+  const { body } = await world.developer.post(path, await draftBody(world, fields)).expect(201);
+  const draft = `${path}/${(body as { id: string }).id}`;
+  await vi.waitFor(async () => {
+    const { body } = await world.developer.get(draft).expect(200);
+    expect((body as { state: string }).state).toBe('ready');
+  });
+  return draft;
+}
+
+/** A rule the project manager made, turned off. */
+export async function newRule(world: World, fields: object = {}) {
+  const { body } = await world.manager
+    .post(`${world.base}/projects/MED/rules`, {
+      name: 'Comments raise priority',
+      trigger: { kind: 'comment' },
+      actions: [{ kind: 'priority', priority: 'high' }],
+      ...fields,
+    })
+    .expect(201);
+  return body as { id: string; version: number };
+}
+
 export const publicRoutes = [
   'GET /api/v1/health',
   'POST /api/v1/auth/login',
@@ -160,6 +224,49 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     }),
     expect: { ...everyone(404), developer: 204 },
   },
+  'GET /ai/settings': {
+    request: (w) => ({ path: `${w.base}/ai/settings` }),
+    expect: adminsOnly(200),
+  },
+  'PATCH /ai/settings': {
+    request: (w) => ({ path: `${w.base}/ai/settings`, body: { monthlyLimitCents: 300 } }),
+    expect: adminsOnly(200),
+  },
+  // Everyone in a workspace may create projects, so everyone may draft one. A draft is only for the
+  // person who made it: for admins too, those of others don't exist.
+  'POST /project-drafts/files': {
+    request: (w) => ({ path: `${w.base}/project-drafts/files`, file: tasks }),
+    expect: everyone(201),
+  },
+  'DELETE /project-drafts/files/:id': {
+    request: async (w) => ({ path: `${w.base}/project-drafts/files/${await newFile(w)}` }),
+    expect: { ...everyone(404), developer: 204 },
+  },
+  'GET /project-drafts': {
+    request: (w) => ({ path: `${w.base}/project-drafts` }),
+    expect: everyone(200),
+  },
+  // The files belong to someone else, or the last draft is still being written.
+  'POST /project-drafts': {
+    request: async (w) => ({ path: `${w.base}/project-drafts`, body: await draftBody(w) }),
+    expect: { ...everyone(409), developer: 201 },
+  },
+  'GET /project-drafts/:id': {
+    request: async (w) => ({ path: await newDraft(w) }),
+    expect: { ...everyone(404), developer: 200 },
+  },
+  'PUT /project-drafts/:id/choices': {
+    request: async (w) => ({ path: `${await newDraft(w)}/choices`, body: { unticked: ['t1'] } }),
+    expect: { ...everyone(404), developer: 204 },
+  },
+  'POST /project-drafts/:id/create': {
+    request: async (w) => ({ path: `${await newDraft(w)}/create` }),
+    expect: { ...everyone(404), developer: 201 },
+  },
+  'DELETE /project-drafts/:id': {
+    request: async (w) => ({ path: await newDraft(w) }),
+    expect: { ...everyone(404), developer: 204 },
+  },
   'GET /github': { request: (w) => ({ path: `${w.base}/github` }), expect: adminsOnly(200) },
   'POST /github/connect': {
     request: (w) => ({ path: `${w.base}/github/connect` }),
@@ -171,6 +278,10 @@ export const workspaceRoutes: Record<string, RouteCase> = {
       const state = stateIn((body as { url: string }).url);
       return { path: `${w.base}/github/sign-in`, body: { state, installationId: 1 } };
     },
+    expect: adminsOnly(200),
+  },
+  'POST /github/finish': {
+    request: (w) => ({ path: `${w.base}/github/finish`, body: {} }),
     expect: adminsOnly(200),
   },
   'POST /github/confirm': {
@@ -293,6 +404,72 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     },
     expect: projectManagers(200),
   },
+  'GET /projects/:key/workflow': {
+    request: (w) => ({ path: `${w.base}/projects/MED/workflow` }),
+    expect: projectManagers(200),
+  },
+  'PUT /projects/:key/workflow': {
+    // Adds a status with a move to it, so a refusal also proves that no status was written.
+    request: async (w) => {
+      const { body } = await w.manager.get(`${w.base}/projects/MED/workflow`).expect(200);
+      const added = randomUUID();
+      return {
+        path: `${w.base}/projects/MED/workflow`,
+        body: {
+          settingsVersion: body.settingsVersion as number,
+          workflow: 'open',
+          moves: [{ name: 'Set aside', fromStatusId: null, toStatusId: added }],
+          statuses: [
+            ...(body.statuses as { id: string; name: string; category: string }[]).map(
+              ({ id, name, category }, place) => ({ id, name, category, x: place * 240, y: 0 }),
+            ),
+            { id: added, isNew: true, name: `Parked ${added}`.slice(0, 40), category: 'todo' },
+          ],
+        },
+      };
+    },
+    expect: projectManagers(200),
+  },
+  'GET /projects/:key/rules': {
+    request: (w) => ({ path: `${w.base}/projects/MED/rules` }),
+    expect: issueWriters(200),
+  },
+  'POST /projects/:key/rules': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/rules`,
+      body: {
+        name: 'New issues go in the sprint',
+        trigger: { kind: 'created' },
+        actions: [{ kind: 'sprint', to: 'active' }],
+      },
+    }),
+    expect: projectManagers(201),
+  },
+  'PUT /projects/:key/rules/order': {
+    request: async (w) => {
+      await newRule(w);
+      await newRule(w);
+      const { body } = await w.manager.get(`${w.base}/projects/MED/rules`).expect(200);
+      const ids = (body as { rules: { id: string }[] }).rules.map((rule) => rule.id);
+      return { path: `${w.base}/projects/MED/rules/order`, body: { rules: ids.reverse() } };
+    },
+    expect: projectManagers(200),
+  },
+  'PATCH /rules/:id': {
+    request: async (w) => {
+      const { id, version } = await newRule(w);
+      return { path: `${w.base}/rules/${id}`, body: { version, enabled: true } };
+    },
+    expect: projectManagers(200),
+  },
+  'DELETE /rules/:id': {
+    request: async (w) => ({ path: `${w.base}/rules/${(await newRule(w)).id}` }),
+    expect: projectManagers(204),
+  },
+  'GET /rules/:id/runs': {
+    request: async (w) => ({ path: `${w.base}/rules/${(await newRule(w)).id}/runs` }),
+    expect: issueWriters(200),
+  },
   'GET /projects/:key/members': {
     request: (w) => ({ path: `${w.base}/projects/MED/members` }),
     expect: projectMembers(200),
@@ -328,6 +505,42 @@ export const workspaceRoutes: Record<string, RouteCase> = {
   'GET /projects/:key/backlog': {
     request: (w) => ({ path: `${w.base}/projects/MED/backlog` }),
     expect: projectMembers(200),
+  },
+  'POST /projects/:key/suggestions': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/suggestions`,
+      body: { title: 'Sort by the earliest date', type: 'task' },
+    }),
+    expect: issueWriters(200),
+  },
+  'POST /projects/:key/suggestions/backlog': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/suggestions/backlog`,
+      body: { sprintId: null },
+    }),
+    expect: issueWriters(200),
+  },
+  'POST /projects/:key/ticket-check': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/ticket-check`,
+      body: { title: 'Refunds', type: 'task' },
+    }),
+    expect: issueWriters(200),
+  },
+  // With AI off, those who may use it hear that it is off. The others hear what they always do.
+  'POST /projects/:key/ticket-check/translated': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/ticket-check/translated`,
+      body: { title: 'টাকা ফেরত', description: 'টাকা ফেরত দিন।', type: 'task' },
+    }),
+    expect: issueWriters(409),
+  },
+  'POST /projects/:key/ticket-check/write': {
+    request: (w) => ({
+      path: `${w.base}/projects/MED/ticket-check/write`,
+      body: { title: 'Refunds', type: 'task', want: 'end' },
+    }),
+    expect: issueWriters(409),
   },
   'GET /projects/:key/sprints': {
     request: (w) => ({ path: `${w.base}/projects/MED/sprints` }),
@@ -421,6 +634,37 @@ export const workspaceRoutes: Record<string, RouteCase> = {
   'GET /issues/:key/activity': {
     request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}/activity` }),
     expect: projectMembers(200),
+  },
+  'POST /issues/:key/catch-up': {
+    request: async (w) => ({ path: `${w.base}/issues/${(await newIssue(w)).key}/catch-up` }),
+    expect: projectMembers(200),
+  },
+  // There is nothing to read, which only those who may use AI hear.
+  'POST /issues/:key/catch-up/discussion': {
+    request: async (w) => ({
+      path: `${w.base}/issues/${(await newIssue(w)).key}/catch-up/discussion`,
+    }),
+    expect: issueWriters(409),
+  },
+  'POST /projects/:key/attachments': {
+    request: async (w) => ({
+      path: `${w.base}/projects/MED/attachments`,
+      body: { name: 'notes.txt', bytes: 5, issue: (await newIssue(w)).key },
+    }),
+    expect: issueWriters(201),
+  },
+  // Until it is complete, a file is only there for the person who sends it.
+  'PUT /attachments/:id/parts/:part': {
+    request: async (w) => ({ path: `${await newAttachment(w, false)}/parts/1`, part: 'Hello' }),
+    expect: { ...everyone(404), developer: 200 },
+  },
+  'GET /attachments/:id/file': {
+    request: async (w) => ({ path: `${await newAttachment(w, true)}/file` }),
+    expect: projectMembers(200),
+  },
+  'DELETE /attachments/:id': {
+    request: async (w) => ({ path: await newAttachment(w, true) }),
+    expect: issueWriters(204),
   },
   'POST /issues/:key/comments': {
     request: async (w) => ({

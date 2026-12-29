@@ -397,15 +397,14 @@ describe('checks', () => {
     expect(await checksOf()).toBe('running');
   });
 
-  it('of an earlier commit change nothing, and are not asked for', async () => {
+  it('of an earlier commit change nothing that people see', async () => {
     const old = head();
     github.change(pull, { commits: [...pull.commits, newCommit()] });
     await announce(pull);
-    github.asked.length = 0;
     github.runs.set(old, [done('failure')]);
     await report(old);
-    expect(askedFor()).toEqual([]);
     expect(await checksOf()).toBe('none');
+    // They are remembered as a try: tests/github-tries.test.ts.
   });
 
   it('wait while their pull request is being read', async () => {
