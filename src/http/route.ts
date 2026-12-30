@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { Permission } from '../services/permissions.js';
+import type { Download } from '../services/project-moves/export.js';
 import type { ReadableFile } from '../services/files/attachments.js';
 import type { Ctx, Session } from '../services/context.js';
 
@@ -30,6 +31,8 @@ type Shape<P extends Schema, Q extends Schema, B extends Schema, R extends Schem
   part?: true;
   /** Answers with a file that someone attached, which can be of any kind. */
   attachment?: true;
+  /** Answers with a ZIP file to save, sent as it is made. */
+  download?: true;
 };
 /** What a route with "file" answers. */
 export type File = { name: string; text: string };
@@ -45,7 +48,7 @@ export type Call<P extends Schema, Q extends Schema, B extends Schema> = {
 };
 
 type Answer<R extends Schema> = Promise<
-  R extends z.ZodType ? z.input<R> : void | File | ReadableFile
+  R extends z.ZodType ? z.input<R> : void | File | ReadableFile | Download
 >;
 
 export type Route = {
@@ -63,6 +66,7 @@ export type Route = {
   upload: number | null;
   part: boolean;
   attachment: boolean;
+  download: boolean;
   handler: (
     call: Call<z.ZodType, z.ZodType, z.ZodType>,
     who: { session: Session | null; ctx: Ctx | null },
@@ -85,11 +89,14 @@ function build(
     query: shape.query,
     body: shape.body,
     response: shape.response,
-    status: shape.status ?? (shape.response || shape.file || shape.attachment ? 200 : 204),
+    status:
+      shape.status ??
+      (shape.response || shape.file || shape.attachment || shape.download ? 200 : 204),
     file: shape.file ?? false,
     upload: shape.upload ?? null,
     part: shape.part ?? false,
     attachment: shape.attachment ?? false,
+    download: shape.download ?? false,
     handler: handler as Route['handler'],
   };
 }

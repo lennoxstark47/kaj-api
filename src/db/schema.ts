@@ -28,6 +28,7 @@ import type {
 } from '../contract/index.js';
 import type { OwnChoice } from '../services/ai/models.js';
 import type { RunDetails } from '../services/automation/details.js';
+import type { ImportChoices, ImportSummary } from '../services/project-moves/kinds.js';
 
 /**
  * Every tenant table has workspace_id, a policy, and links that include workspace_id.
@@ -40,6 +41,7 @@ const createdAt = () => at('created_at').notNull().defaultNow();
 const workspaceId = () => uuid('workspace_id').notNull();
 /** Compared byte by byte, whatever language the database is set to. Ranks depend on this. */
 const byteText = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
+const byteArray = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 
 // The settings end with the transaction and are then an empty string, so '' must mean "not set".
 const currentWorkspace = sql`nullif(current_setting('app.workspace_id', true), '')::uuid`;
@@ -81,6 +83,8 @@ export const users = pgTable(
     theme: text('theme', { enum: ['system', 'light', 'dark'] })
       .notNull()
       .default('system'),
+    /** Stands for someone in an imported project who isn't here. It can never sign in. */
+    placeholder: boolean('placeholder').notNull().default(false),
   },
   () => [
     // Yourself, and people in the current workspace. You can only change yourself.
@@ -95,6 +99,7 @@ export const users = pgTable(
     }),
     check('users_email_lowercase', sql`email = lower(email)`),
     check('users_theme', sql`theme in ('system', 'light', 'dark')`),
+    check('users_placeholder', sql`not placeholder or email like '%.invalid'`),
   ],
 );
 
@@ -109,12 +114,18 @@ export const memberships = pgTable(
       .references(() => users.id),
     role: text('role', { enum: ['admin', 'member'] }).notNull(),
     deactivatedAt: at('deactivated_at'),
+    /** Only for a placeholder: the address of the person it stands for, to find them later. */
+    placeholderEmail: text('placeholder_email'),
   },
   (t) => [
     unique('memberships_workspace_user').on(t.workspaceId, t.userId),
     index('memberships_user').on(t.userId),
     inWorkspace(),
     check('memberships_role', sql`role in ('admin', 'member')`),
+    check(
+      'memberships_placeholder',
+      sql`placeholder_email is null or (deactivated_at is not null and role = 'member')`,
+    ),
   ],
 );
 
@@ -1384,5 +1395,75 @@ export const projectDrafts = pgTable(
     check('project_drafts_state', sql`state in ('reading', 'ready', 'failed')`),
     check('project_drafts_draft', sql`(state = 'ready') = (draft is not null)`),
     check('project_drafts_problem', sql`(state = 'failed') = (problem is not null)`),
+  ],
+);
+
+/**
+ * A project file that an admin is importing. It is only for that admin, and gone a day later, whatever
+ * happened. What the preview shows is kept, so that the file is read once.
+ */
+export const projectImports = pgTable(
+  'project_imports',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    createdBy: uuid('created_by').notNull(),
+    bytes: integer('bytes').notNull(),
+    partsReceived: integer('parts_received').notNull().default(0),
+    state: text('state', { enum: ['receiving', 'ready', 'importing', 'done', 'failed'] })
+      .notNull()
+      .default('receiving'),
+    /** Kaj's own words for people. */
+    problem: text('problem'),
+    summary: jsonb('summary').$type<ImportSummary>(),
+    choices: jsonb('choices').$type<ImportChoices>(),
+    /** The project it became. */
+    projectId: uuid('project_id'),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (t) => [
+    unique('project_imports_workspace_id').on(t.workspaceId, t.id),
+    index('project_imports_expires').on(t.expiresAt),
+    foreignKey({
+      name: 'project_imports_person',
+      columns: [t.workspaceId, t.createdBy],
+      foreignColumns: [memberships.workspaceId, memberships.userId],
+    }),
+    foreignKey({
+      name: 'project_imports_project',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    inWorkspace(),
+    check(
+      'project_imports_state',
+      sql`state in ('receiving', 'ready', 'importing', 'done', 'failed')`,
+    ),
+    check('project_imports_done', sql`(state = 'done') = (project_id is not null)`),
+    check('project_imports_failed', sql`state <> 'failed' or problem is not null`),
+    check('project_imports_read', sql`state in ('receiving', 'failed') or summary is not null`),
+  ],
+);
+
+/** The file itself, as it came. Not with the attachments, because a Kaj without those can import too. */
+export const projectImportParts = pgTable(
+  'project_import_parts',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    workspaceId: workspaceId().references(() => workspaces.id),
+    importId: uuid('import_id').notNull(),
+    part: integer('part').notNull(),
+    bytes: byteArray('bytes').notNull(),
+  },
+  (t) => [
+    unique('project_import_parts_part').on(t.importId, t.part),
+    foreignKey({
+      name: 'project_import_parts_import',
+      columns: [t.workspaceId, t.importId],
+      foreignColumns: [projectImports.workspaceId, projectImports.id],
+    }).onDelete('cascade'),
+    inWorkspace(),
   ],
 );

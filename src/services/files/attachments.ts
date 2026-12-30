@@ -32,7 +32,8 @@ const storageOrRefuse = () => {
   if (!storage) throw conflict('files_off', 'Files are not set up in Kaj yet. Ask your admin.');
   return storage;
 };
-const keyOf = (file: { workspaceId: string; id: string }) => `${file.workspaceId}/${file.id}`;
+export const keyOf = (file: { workspaceId: string; id: string }) =>
+  `${file.workspaceId}/${file.id}`;
 
 function requireOpen(project: FoundProject, issue?: { archivedAt: Date | null }) {
   if (issue?.archivedAt || project.archivedAt) {

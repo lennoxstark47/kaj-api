@@ -229,6 +229,9 @@ describe('who can see time', () => {
 
   it('reads the tables only where the rule is applied', async () => {
     const allowed = ['time-access.ts', 'time.ts', 'timesheets.ts', 'reports.ts'];
+    // An export has all of a project. It is only for admins, who see everyone's time anyway.
+    for (const file of ['kinds', 'read', 'shape', 'translate'])
+      allowed.push(`project-moves/${file}.ts`);
     for (const dir of ['src/services', 'src/http', 'src/mcp']) {
       for (const file of await readdir(dir, { recursive: true })) {
         if (!file.endsWith('.ts') || allowed.includes(file)) continue;

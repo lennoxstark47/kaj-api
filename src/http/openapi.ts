@@ -59,6 +59,9 @@ export function openApiDocument(routes: Route[]) {
           description: 'Success',
           ...(route.file ? { content: { 'text/csv': { schema: { type: 'string' } } } } : {}),
           ...(route.attachment ? bytes : {}),
+          ...(route.download
+            ? { content: { 'application/zip': { schema: { type: 'string', format: 'binary' } } } }
+            : {}),
           ...(route.response ? json(route.response, 'output') : {}),
         },
         default: { description: 'Error', ...json(apiError, 'output') },

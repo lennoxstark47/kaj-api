@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, inject, it } from 'vitest';
 import { database, withWorkspace } from '../src/db/client.js';
 import { assertPoliciesApply } from '../src/db/safety.js';
 import { createWorld, asOwner, newAccessToken, type World } from './helpers/world.js';
+import { newPlaceholder } from './route-cases.js';
 
 let a: World;
 let b: World;
@@ -109,6 +110,14 @@ beforeAll(async () => {
        values ($1, $2, 'one', '{}', now() + interval '1 hour')`,
       [world.workspaceId, token.id],
     );
+    await asOwner(
+      `with one as (
+         insert into project_imports (workspace_id, created_by, bytes, expires_at)
+         values ($1, $2, 1, now() + interval '1 hour') returning id)
+       insert into project_import_parts (workspace_id, import_id, part, bytes)
+       select $1, id, 1, 'x' from one`,
+      [world.workspaceId, world.admin.id],
+    );
   }
 });
 
@@ -122,6 +131,8 @@ const tenantTables = [
   'invitations',
   'projects',
   'project_drafts',
+  'project_import_parts',
+  'project_imports',
   'project_members',
   'board_columns',
   'statuses',
@@ -190,6 +201,28 @@ describe('row-level security', () => {
         await count(tx, sql`select count(*) n ${from} where workspace_id = ${b.workspaceId}`),
       ).toBe(0);
     });
+  });
+
+  it("can't make or replace a placeholder outside the current workspace", async () => {
+    expect(
+      await failure(database().execute(sql`select placeholder_create('A', 'a@example.com')`)),
+    ).toMatch(/No workspace/);
+    const theirs = await newPlaceholder(b);
+    const own = await newPlaceholder(a);
+    const replace = (placeholder: string, person: string) =>
+      failure(
+        withWorkspace({ workspaceId: a.workspaceId, userId: a.admin.id }, (tx) =>
+          tx.execute(sql`select placeholder_replace(${placeholder}, ${person})`),
+        ),
+      );
+    for (const [placeholder, person] of [
+      [theirs, a.member.id],
+      [own, b.member.id],
+      [a.viewer.id, a.member.id],
+      [own, own],
+    ] as const) {
+      expect(await replace(placeholder, person)).toMatch(/Not a placeholder and a person/);
+    }
   });
 
   it('forgets the workspace when the transaction ends', async () => {
