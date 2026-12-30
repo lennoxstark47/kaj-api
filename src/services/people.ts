@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { config } from '../config.js';
 import {
@@ -86,15 +86,17 @@ export async function listMembers(ctx: Ctx) {
         email: users.email,
         role: memberships.role,
         deactivatedAt: memberships.deactivatedAt,
+        placeholder: users.placeholder,
+        placeholderEmail: memberships.placeholderEmail,
       })
       .from(memberships)
       .innerJoin(users, eq(users.id, memberships.userId))
       .where(manages ? undefined : isNull(memberships.deactivatedAt))
       .orderBy(asc(sql`lower(${users.name})`), asc(users.id)),
   );
-  return rows.map(({ deactivatedAt, email, ...row }) => ({
+  return rows.map(({ deactivatedAt, email, placeholderEmail, ...row }) => ({
     ...row,
-    ...(manages || row.id === ctx.userId ? { email } : {}),
+    ...(manages || row.id === ctx.userId ? { email: placeholderEmail ?? email } : {}),
     active: deactivatedAt === null,
   }));
 }
@@ -119,6 +121,12 @@ export async function updateMember(
       .where(eq(memberships.userId, userId))
       .for('update');
     if (!before) throw notFound('This person');
+    if (before.placeholderEmail !== null) {
+      throw conflict(
+        'placeholder',
+        'This person is not in Kaj yet. Invite them, then say who they are here.',
+      );
+    }
 
     const role = changes.role ?? before.role;
     const wasActive = before.deactivatedAt === null;
@@ -158,7 +166,7 @@ export async function updateMember(
       .select({ id: users.id, name: users.name, email: users.email })
       .from(users)
       .where(eq(users.id, userId));
-    return { ...person!, role, active };
+    return { ...person!, role, active, placeholder: false };
   });
 }
 
@@ -177,6 +185,42 @@ async function leaveProjects(tx: Tx, userId: string) {
     await requireOtherManager(tx, project, userId);
     await replaceLead(tx, project, userId);
   }
+}
+
+/**
+ * Says who a placeholder is. Everything that was theirs in an imported project becomes this person's:
+ * issues, comments, time and history. It can't be undone, so only an admin does it, for one at a time.
+ */
+export async function matchPlaceholder(ctx: Ctx, id: string, person: string) {
+  requirePermission(ctx, 'people.manage');
+  await withWorkspace(ctx, async (tx) => {
+    const rows = await tx
+      .select({ id: users.id, name: users.name, placeholder: users.placeholder })
+      .from(memberships)
+      .innerJoin(users, eq(users.id, memberships.userId))
+      .where(or(eq(users.id, id), eq(users.id, person)))
+      .orderBy(asc(memberships.id))
+      .for('update', { of: memberships });
+    const placeholder = rows.find((row) => row.id === id && row.placeholder);
+    if (!placeholder) throw notFound('This placeholder');
+    if (!rows.some((row) => row.id === person && !row.placeholder)) {
+      throw invalid({ person: 'Choose someone in this workspace' });
+    }
+    await tx.execute(sql`select placeholder_replace(${id}, ${person})`);
+    await record(tx, ctx, {
+      action: 'person.matched',
+      newValue: { userId: person, name: placeholder.name },
+    });
+  }).catch((error: unknown) => {
+    const { constraint } = ((error as { cause?: unknown }).cause ?? error) as {
+      constraint?: string;
+    };
+    if (constraint !== 'timesheets_not_own') throw error;
+    throw conflict(
+      'own_timesheet',
+      'They can’t be the same person: one approved or returned a timesheet of the other.',
+    );
+  });
 }
 
 // Invitations

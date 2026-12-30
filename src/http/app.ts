@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { sessionLifetimeMs } from '../services/auth.js';
 import { resolveSession, type Ctx, type Session } from '../services/context.js';
 import type { ReadableFile } from '../services/files/attachments.js';
+import type { Download } from '../services/project-moves/export.js';
 import { AppError, invalid, notFound } from '../services/errors.js';
 import { toAppError } from './errors.js';
 import { log } from './log.js';
@@ -93,6 +94,12 @@ async function sendAttachment(req: Request, res: Response, file: ReadableFile) {
   await pipeline(Readable.from(bytes), res);
 }
 
+/** Sends a project while it is put together, so that it is never in memory as a whole. */
+async function sendDownload(res: Response, { name, bytes, read }: Download) {
+  res.attachment(name).type('application/zip').set('content-length', String(bytes));
+  await pipeline(Readable.from(read()), res);
+}
+
 function handle(route: Route): RequestHandler {
   return async (req, res) => {
     const requestId = res.locals.requestId as string;
@@ -136,6 +143,7 @@ function handle(route: Route): RequestHandler {
     );
     res.status(route.status);
     if (route.attachment) await sendAttachment(req, res, result as ReadableFile);
+    else if (route.download) await sendDownload(res, result as Download);
     else if (route.file) {
       const { name, text } = result as File;
       res.attachment(name).type('text/csv').send(text);

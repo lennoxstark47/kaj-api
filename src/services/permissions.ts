@@ -15,6 +15,9 @@ const workspacePermissions = {
   'token.manage_own': ['member', 'admin'],
   'workspace.rename': ['admin'],
   'workspace.export': ['admin'],
+  // The file has everyone's time and comments, and importing one adds people.
+  'project.export': ['admin'],
+  'project.import': ['admin'],
   'workspace.mcp': ['admin'],
   'workspace.integrations': ['admin'],
   'project.view_all': ['admin'],
