@@ -1919,6 +1919,27 @@
                       },
                       "expired": {
                         "type": "boolean"
+                      },
+                      "emailState": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "waiting",
+                              "sent",
+                              "failed"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "emailedBy": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -1927,7 +1948,9 @@
                       "role",
                       "createdAt",
                       "expiresAt",
-                      "expired"
+                      "expired",
+                      "emailState",
+                      "emailedBy"
                     ],
                     "additionalProperties": false
                   }
@@ -2056,11 +2079,29 @@
                     "expired": {
                       "type": "boolean"
                     },
+                    "emailState": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "waiting",
+                            "sent",
+                            "failed"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "emailedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "url": {
                       "type": "string"
-                    },
-                    "emailed": {
-                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2070,8 +2111,9 @@
                     "createdAt",
                     "expiresAt",
                     "expired",
-                    "url",
-                    "emailed"
+                    "emailState",
+                    "emailedBy",
+                    "url"
                   ],
                   "additionalProperties": false
                 }
@@ -2557,6 +2599,215 @@
                     "monthlyLimitCents",
                     "spentThisMonth",
                     "month"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "details"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{workspace}/mail/settings": {
+      "get": {
+        "summary": "The mail services, in the order they are tried",
+        "x-access": {
+          "kind": "workspace",
+          "permission": "workspace.integrations"
+        },
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "services"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "details"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Choose the mail service that goes first",
+        "x-access": {
+          "kind": "workspace",
+          "permission": "workspace.integrations"
+        },
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "first": {
+                    "type": "string",
+                    "maxLength": 253
+                  }
+                },
+                "required": [
+                  "first"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "services"
                   ],
                   "additionalProperties": false
                 }

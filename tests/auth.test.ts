@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -12,7 +13,10 @@ import {
   nobody,
   password,
   Person,
+  type World,
 } from './helpers/world.js';
+import { runJobs, waitingJobs } from './helpers/github.js';
+import { withWorkspace } from '../src/db/client.js';
 
 const signIn = (email: string, secret = password) =>
   nobody().post('/auth/login', { email, password: secret });
@@ -120,17 +124,24 @@ describe('your own details', () => {
 
 describe('a forgotten password', () => {
   const ask = (email: string) => nobody().post('/auth/password-reset/request', { email });
-  const mailFor = (email: string) =>
-    vi.waitFor(async () => {
-      const mails = await emailsTo(email);
-      expect(mails.length).toBeGreaterThan(0);
-      return mails.at(-1)!;
-    }, 5000);
+  /** Someone in a workspace, because the job that sends the email runs in one. */
+  const somebody = async () => {
+    const world = await createWorld();
+    return { world, person: world.member };
+  };
+  /** The request is answered before the link is saved. */
+  const mailFor = async (world: World, which = 1) => {
+    await vi.waitFor(async () => expect(await waitingJobs(world)).toHaveLength(1), 5000);
+    await runJobs(world);
+    const mails = await emailsTo(world.member.email);
+    expect(mails).toHaveLength(which);
+    return mails.at(-1)!;
+  };
 
   it('is changed by a link that works once and signs out everywhere', async () => {
-    const person = await createPerson();
+    const { world, person } = await somebody();
     await ask(person.email).expect(204);
-    const token = linkToken((await mailFor(person.email)).text);
+    const token = linkToken((await mailFor(world)).text);
     await nobody().post('/auth/password-reset/check', { token }).expect(204);
     await nobody().post('/auth/password-reset', { token, password: 'short' }).expect(400);
     await nobody()
@@ -146,13 +157,12 @@ describe('a forgotten password', () => {
   });
 
   it('refuses an expired link, and a link replaced by a newer one', async () => {
-    const person = await createPerson();
+    const { world, person } = await somebody();
     await ask(person.email).expect(204);
-    const first = linkToken((await mailFor(person.email)).text);
+    const first = linkToken((await mailFor(world)).text);
     await ask(person.email).expect(204);
-    await vi.waitFor(async () => expect(await emailsTo(person.email)).toHaveLength(2), 5000);
+    const second = linkToken((await mailFor(world, 2)).text);
     await nobody().post('/auth/password-reset/check', { token: first }).expect(410);
-    const second = linkToken((await emailsTo(person.email))[1]!.text);
     await asOwner(
       `update password_resets set expires_at = now() - interval '1 second' where user_id = $1`,
       [person.id],
@@ -161,6 +171,71 @@ describe('a forgotten password', () => {
       .post('/auth/password-reset', { token: second, password: 'a brand new password' })
       .expect(410);
     await signIn(person.email).expect(204);
+  });
+
+  it('keeps the link encrypted, and only until the email is sent', async () => {
+    const { world, person } = await somebody();
+    const stored = async () =>
+      (
+        await asOwner<{ link: string | null; job: string }>(
+          `select r.link_locked as link, (select json_agg(j)::text from jobs j where workspace_id = $2) as job
+           from password_resets r where user_id = $1`,
+          [person.id, world.workspaceId],
+        )
+      )[0]!;
+    await ask(person.email).expect(204);
+    await vi.waitFor(async () => expect(await waitingJobs(world)).toHaveLength(1), 5000);
+    const before = await stored();
+    const token = linkToken((await mailFor(world)).text);
+    expect(before.link).toMatch(/^v1\./);
+    expect(before.link).not.toContain(token);
+    expect(before.job).not.toContain(token);
+    expect(before.job).not.toContain(person.email);
+    expect((await stored()).link).toBeNull();
+  });
+
+  it('is not emailed any more once the link is replaced or expired', async () => {
+    const { world, person } = await somebody();
+    await ask(person.email).expect(204);
+    await vi.waitFor(async () => expect(await waitingJobs(world)).toHaveLength(1), 5000);
+    await ask(person.email).expect(204);
+    await vi.waitFor(async () => expect(await waitingJobs(world)).toHaveLength(2), 5000);
+    await runJobs(world);
+    expect(await emailsTo(person.email)).toHaveLength(1);
+
+    await ask(person.email).expect(204);
+    await vi.waitFor(async () => expect(await waitingJobs(world)).toHaveLength(1), 5000);
+    await asOwner(`update password_resets set expires_at = now() where user_id = $1`, [person.id]);
+    await runJobs(world);
+    expect(await emailsTo(person.email)).toHaveLength(1);
+    const left = await asOwner('select link_locked from password_resets where user_id = $1', [
+      person.id,
+    ]);
+    expect(left).toEqual([{ link_locked: null }]);
+  });
+
+  it("can't be read from a workspace the person isn't in", async () => {
+    const { world, person } = await somebody();
+    const other = await createWorld();
+    await ask(person.email).expect(204);
+    await vi.waitFor(async () => expect(await waitingJobs(world)).toHaveLength(1), 5000);
+    const [reset] = await asOwner<{ id: string }>(
+      'select id from password_resets where user_id = $1',
+      [person.id],
+    );
+    const readIn = (workspaceId: string) =>
+      withWorkspace({ workspaceId, userId: null }, async (tx) => {
+        // From elsewhere, forgetting the link does nothing either.
+        if (workspaceId === other.workspaceId) {
+          await tx.execute(sql`select password_reset_sent(${reset!.id})`);
+        }
+        const { rows } = await tx.execute(
+          sql`select email from password_reset_to_send(${reset!.id})`,
+        );
+        return rows;
+      });
+    expect(await readIn(other.workspaceId)).toEqual([]);
+    expect(await readIn(world.workspaceId)).toEqual([{ email: person.email }]);
   });
 
   it('answers the same for an unknown address, and sends nothing', async () => {

@@ -16,6 +16,7 @@ Object.assign(process.env, {
   MAIL_OUTBOX_DIR: inject('mailDir'),
   LOG_LEVEL: 'silent',
   SMTP_URL: '',
+  SMTP_BACKUP_URL: '',
   S3_BUCKET: '',
   ATTACHMENTS_CDN_URL: '',
   ATTACHMENTS_DIR: join(inject('mailDir'), '..', 'files'),

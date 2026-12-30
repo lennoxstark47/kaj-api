@@ -33,6 +33,7 @@ services:
       KAJ_SECRET: ${KAJ_SECRET:?run make-env.sh first}
       DATABASE_URL: postgresql://kaj_app:${DB_APP_PASSWORD}@db:5432/${DB_NAME}
       SMTP_URL: ${SMTP_URL:-}
+      SMTP_BACKUP_URL: ${SMTP_BACKUP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
       # Pull requests from GitHub. All six or none. See GITHUB-APP.md.
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}

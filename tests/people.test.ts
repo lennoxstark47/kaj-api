@@ -12,6 +12,7 @@ import {
   Person,
   type World,
 } from './helpers/world.js';
+import { runJobs } from './helpers/github.js';
 
 const newEmail = () => `${randomUUID()}@example.com`;
 const activityIn = (world: World) =>
@@ -32,7 +33,7 @@ describe('invitations', () => {
       id: string;
       url: string;
       token: string;
-      emailed: boolean;
+      emailState: string | null;
     };
   };
   const accept = (token: string, body: object) =>
@@ -40,8 +41,10 @@ describe('invitations', () => {
 
   it('let a new person join and sign in', async () => {
     const email = newEmail();
-    const { token, url, emailed } = await invite(email);
-    expect(emailed).toBe(true);
+    const { token, url, emailState } = await invite(email);
+    expect(emailState).toBe('waiting');
+    expect(await emailsTo(email)).toEqual([]);
+    await runJobs(world);
     expect((await emailsTo(email))[0]!.text).toContain(url);
 
     const preview = await nobody().post('/invitations/preview', { token });

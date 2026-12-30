@@ -1,12 +1,12 @@
 import { eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { config } from '../config.js';
 import type { updateMeBody, workspaceSummary } from '../contract/index.js';
 import { database, withUser, type Database, type Tx } from '../db/client.js';
 import { users } from '../db/schema.js';
 import type { Session } from './context.js';
 import { AppError } from './errors.js';
-import { canSendMail, sendMail } from './mail.js';
+import { canSendMail } from './mail.js';
+import { lockResetToken } from './mail-jobs.js';
 import { limits } from './rate-limit.js';
 import { checkPassword, hashPassword, hashToken, newToken } from './secrets.js';
 
@@ -84,21 +84,10 @@ export function requestPasswordReset(email: string, address: string): Promise<vo
 async function sendResetLink(email: string) {
   const token = newToken();
   const expires = new Date(Date.now() + resetLifetimeMs).toISOString();
-  const { rows } = await database().execute<{ found: boolean }>(
-    sql`select password_reset_create(${email}, ${hashToken(token)}, ${expires}) as found`,
+  // The email is a job, saved together with the link.
+  await database().execute(
+    sql`select password_reset_create(${email}, ${hashToken(token)}, ${expires}, ${lockResetToken(token, email)})`,
   );
-  if (!rows[0]?.found) return;
-  await sendMail({
-    to: email,
-    subject: 'Choose a new Kaj password',
-    text: [
-      'Someone asked to reset the password for your Kaj account.',
-      '',
-      `Choose a new password: ${config().KAJ_URL}/reset-password#${token}`,
-      '',
-      'The link works once, for one hour. If this was not you, ignore this email. Your password has not changed.',
-    ].join('\n'),
-  });
 }
 
 const deadLink = () =>

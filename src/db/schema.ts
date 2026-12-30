@@ -64,6 +64,8 @@ export const workspaces = pgTable(
     name: text('name').notNull(),
     timeZone: text('time_zone').notNull().default('UTC'),
     mcpEnabled: boolean('mcp_enabled').notNull().default(true),
+    /** The mail service an admin put first. Empty for the server's own order. See services/mail.ts. */
+    mailService: text('mail_service'),
     suspendedAt: at('suspended_at'),
   },
   () => [
@@ -141,6 +143,12 @@ export const invitations = pgTable(
     invitedBy: uuid('invited_by').notNull(),
     expiresAt: at('expires_at').notNull(),
     acceptedAt: at('accepted_at'),
+    /** Empty when this server can't send email. */
+    emailState: text('email_state', { enum: ['waiting', 'sent', 'failed'] }),
+    /** Name of the mail service that took it. */
+    emailedBy: text('emailed_by'),
+    /** The token, encrypted, only until the email is sent. See services/mail-jobs.ts. */
+    linkLocked: text('link_locked'),
   },
   (t) => [
     foreignKey({
@@ -155,6 +163,8 @@ export const invitations = pgTable(
     inWorkspace(),
     check('invitations_role', sql`role in ('admin', 'member')`),
     check('invitations_email_lowercase', sql`email = lower(email)`),
+    check('invitations_email_state', sql`email_state in ('waiting', 'sent', 'failed')`),
+    check('invitations_link_locked', sql`link_locked is null or email_state = 'waiting'`),
   ],
 );
 
@@ -185,6 +195,8 @@ export const passwordResets = pgTable(
     tokenHash: text('token_hash').notNull().unique(),
     expiresAt: at('expires_at').notNull(),
     usedAt: at('used_at'),
+    /** The token, encrypted, only until the email is sent. See services/mail-jobs.ts. */
+    linkLocked: text('link_locked'),
   },
   (t) => [index('password_resets_user').on(t.userId)],
 ).enableRLS();

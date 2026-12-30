@@ -290,6 +290,7 @@ export const resetRequestBody = z.object({ email });
 export const tokenBody = z.object({ token: linkToken });
 export const resetPasswordBody = z.object({ token: linkToken, password: newPassword });
 export const inviteBody = z.object({ email, role: workspaceRole });
+export const updateMailSettingsBody = z.object({ first: z.string().max(253) });
 /** A new person sends a name and chooses a password. Someone with an account sends their password. */
 export const acceptInvitationBody = z.object({
   token: linkToken,
@@ -782,6 +783,10 @@ export const aiSettings = z.object({
   /** Such as 2026-12. Months begin at midnight in UTC. */
   month: z.string(),
 });
+/** The services this server can send email with, the one that goes first at the top. */
+export const mailSettings = z.object({
+  services: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 /** A page on GitHub to open next. */
 export const githubAddress = z.object({ url: z.string() });
 export const github = z.object({
@@ -836,9 +841,13 @@ export const invitation = z.object({
   createdAt: when,
   expiresAt: when,
   expired: z.boolean(),
+  /** Empty when this server can't send email. Kaj tries again for some hours before it says failed. */
+  emailState: z.enum(['waiting', 'sent', 'failed']).nullable(),
+  /** The mail service that sent it, such as Amazon SES. */
+  emailedBy: z.string().nullable(),
 });
-/** The link is shown once. Only its hash is kept. */
-export const newInvitation = invitation.extend({ url: z.string(), emailed: z.boolean() });
+/** The link is shown once. */
+export const newInvitation = invitation.extend({ url: z.string() });
 export const member = z.object({
   id,
   name: z.string(),
