@@ -16,7 +16,7 @@ import { readOldAgain } from './services/github/pull-requests.js';
 import { githubSettings } from './services/github/settings.js';
 import { jobKinds } from './services/job-kinds.js';
 import { removeFinishedJobs, startWorker } from './services/jobs.js';
-import { canSendMail } from './services/mail.js';
+import { canSendMail, onMailFailure } from './services/mail.js';
 import { forgetOldDrafts, onDraftProblem } from './services/project-drafts/drafts.js';
 import { forgetOldImports } from './services/project-moves/imports.js';
 import { fillAllDays } from './services/sprint-days.js';
@@ -51,6 +51,7 @@ export async function startServer() {
     );
   }
   onDraftProblem(failed('could not draft a project'));
+  onMailFailure((failure) => log.warn(failure.message));
   const stopWorker = startWorker(jobKinds, (error, job) =>
     log.error({ ...safeError(error), job }, 'a job went wrong'),
   );

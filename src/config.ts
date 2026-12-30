@@ -48,6 +48,8 @@ const schema = z
     PORT: z.coerce.number().int().default(4000),
     DATABASE_URL: z.string().min(1),
     SMTP_URL: optional(z.string()),
+    /** A second mail service, for when the first one can't send. Admins may put it first. */
+    SMTP_BACKUP_URL: optional(z.string()),
     MAIL_FROM: optional(z.string()),
     /** Development and tests only: write emails to this folder instead of sending them. */
     MAIL_OUTBOX_DIR: optional(z.string()),
@@ -91,6 +93,14 @@ const schema = z
   .superRefine((env, ctx) => {
     const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
     if (env.SMTP_URL && !env.MAIL_FROM) refuse('MAIL_FROM is needed when SMTP_URL is set');
+    if (env.SMTP_BACKUP_URL && !env.SMTP_URL)
+      refuse('SMTP_URL is needed when SMTP_BACKUP_URL is set');
+    for (const name of ['SMTP_URL', 'SMTP_BACKUP_URL'] as const) {
+      const url = env[name];
+      if (url && !(/^smtps?:\/\/./.test(url) && URL.canParse(url))) {
+        refuse(`${name} must be an address such as smtp://USER:PASSWORD@smtp.example.com:587`);
+      }
+    }
     const missing = githubNames.filter((name) => env[name] === undefined);
     if (missing.length > 0 && missing.length < githubNames.length) {
       refuse(`${missing.join(', ')} must be set too, or none of the GitHub settings`);

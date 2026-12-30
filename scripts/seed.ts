@@ -4,10 +4,12 @@ import { newToken } from '../src/services/secrets.js';
 import { seed } from './seed-data.js';
 
 loadEnvFile();
+// These people are invented. Never email them. Before the settings are read for the first time.
+delete process.env.SMTP_URL;
+delete process.env.SMTP_BACKUP_URL;
 if (config().NODE_ENV === 'production') throw new Error('Sample data is not for production.');
 const ownerUrl = process.env.DATABASE_ADMIN_URL;
 if (!ownerUrl) throw new Error('Set DATABASE_ADMIN_URL first.');
-delete process.env.SMTP_URL; // These people are invented. Never email them.
 const password = process.env.KAJ_SEED_PASSWORD ?? newToken().slice(0, 16);
 connect(config().DATABASE_URL);
 try {

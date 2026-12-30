@@ -246,6 +246,14 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     }),
     expect: { ...everyone(404), developer: 204 },
   },
+  'GET /mail/settings': {
+    request: (w) => ({ path: `${w.base}/mail/settings` }),
+    expect: adminsOnly(200),
+  },
+  'PATCH /mail/settings': {
+    request: (w) => ({ path: `${w.base}/mail/settings`, body: { first: 'folder' } }),
+    expect: adminsOnly(200),
+  },
   'GET /ai/settings': {
     request: (w) => ({ path: `${w.base}/ai/settings` }),
     expect: adminsOnly(200),

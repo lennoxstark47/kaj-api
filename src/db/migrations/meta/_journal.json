@@ -169,6 +169,13 @@
       "when": 1798620354325,
       "tag": "0023_project_moves",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798642082063,
+      "tag": "0024_mail_queue",
+      "breakpoints": true
     }
   ]
 }

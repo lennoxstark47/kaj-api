@@ -8,7 +8,7 @@ import { jobs } from '../db/schema.js';
  * halfway, another worker takes it 5 minutes later. So every kind of job must be safe to repeat.
  */
 
-const maxAttempts = 8;
+export const maxAttempts = 8;
 const atOnce = 2; // The server has 10 database connections, and requests come first.
 const lookEveryMs = 2000;
 

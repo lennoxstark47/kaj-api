@@ -2,6 +2,7 @@ import { pino } from 'pino';
 import { GithubError } from '../services/github/api.js';
 import { S3Error } from '../services/files/s3.js';
 import { OpenRouterError } from '../services/ai/errors.js';
+import { MailNotSent } from '../services/mail.js';
 
 export const log = pino({ level: process.env.LOG_LEVEL ?? 'info' });
 
@@ -22,6 +23,8 @@ export function safeError(error: unknown) {
     github: error instanceof GithubError ? error.message : undefined,
     openrouter: error instanceof OpenRouterError ? error.message : undefined,
     s3: error instanceof S3Error ? error.message : undefined,
+    // Holds the names of the services and their codes.
+    mail: error instanceof MailNotSent ? error.message : undefined,
     code: db.code,
     constraint: db.constraint,
     table: db.table,

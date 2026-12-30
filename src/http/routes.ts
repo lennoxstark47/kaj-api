@@ -15,6 +15,7 @@ import * as github from '../services/github/connect.js';
 import * as linking from '../services/github/linking.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
+import * as mail from '../services/mail-settings.js';
 import * as people from '../services/people.js';
 import { mostBytes } from '../services/documents/reading.js';
 import * as drafts from '../services/project-drafts/drafts.js';
@@ -274,6 +275,26 @@ export const routes: Route[] = [
       response: c.aiSettings,
     },
     ({ body }, ctx) => ai.updateAiSettings(ctx, body),
+  ),
+
+  // Email
+  workspaceRoute(
+    'get',
+    '/mail/settings',
+    'workspace.integrations',
+    { summary: 'The mail services, in the order they are tried', response: c.mailSettings },
+    (_call, ctx) => mail.getMailSettings(ctx),
+  ),
+  workspaceRoute(
+    'patch',
+    '/mail/settings',
+    'workspace.integrations',
+    {
+      summary: 'Choose the mail service that goes first',
+      body: c.updateMailSettingsBody,
+      response: c.mailSettings,
+    },
+    ({ body }, ctx) => mail.updateMailSettings(ctx, body),
   ),
 
   // GitHub

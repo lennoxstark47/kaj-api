@@ -455,7 +455,7 @@ describe('people who are not here yet', () => {
     const answer = await other.admin.post('/auth/login', { email: row!.email, password: '!' });
     expect(answer.status).toBe(401);
     const asked = await asOwner<{ found: boolean }>(
-      `select password_reset_create($1, 'hash', now() + interval '1 hour') as found`,
+      `select password_reset_create($1, 'hash', now() + interval '1 hour', 'link') as found`,
       [row!.email],
     );
     expect(asked[0]!.found).toBe(false);
