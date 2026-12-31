@@ -424,11 +424,11 @@ async function loggedTime(
 async function pharmacyIssues({ arif, nadia, priya }: People) {
   const add = await adder(arif, 'PHR');
   const sprintId = await runningSprint(arif, 'PHR', 'Sprint 4');
-  const done: [string, number][] = [
+  const done = [
     ['Show today’s orders first', 5],
     ['Print a label for each order', 8],
     ['Pharmacist can pause new orders', 5],
-  ];
+  ] as const;
   for (const [title, points] of done) {
     await add(arif, title, 'Done', { type: 'story', sprintId, points, assigneeId: arif.userId });
   }

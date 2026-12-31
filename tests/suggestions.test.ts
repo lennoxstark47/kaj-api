@@ -67,7 +67,7 @@ describe('a suggestion', () => {
     });
     await finish('Hide most of a phone number', world.manager);
     const open = await create('Sort by the earliest date for the pharmacy list', { points: 2 });
-    await create('Something else', { assigneeId: world.developer.id, points: 6 });
+    await create('Something else', { assigneeId: world.developer.id, points: 8 });
     await log(one, world.developer, 120);
     await log(two, world.developer, 240);
 
@@ -78,7 +78,7 @@ describe('a suggestion', () => {
       person: {
         id: world.developer.id,
         name: 'Developer',
-        openPoints: 6,
+        openPoints: 8,
         reason:
           'Finished 2 issues like this one. Both were done on the first try, in about 3 h each.',
         short: '2 like it, both on the first try, 3 h each',

@@ -1,3 +1,4 @@
+import { storyPoints } from '../../contract/index.js';
 import type { FixReason } from './fixes.js';
 
 /*
@@ -169,6 +170,7 @@ export function choosePoints(finished: Finished[]) {
   for (const { points } of pointed) {
     const same = pointed.filter((issue) => issue.points === points);
     if (same.length * 2 > pointed.length) {
+      if (!storyPoints.some((value) => value === points)) return null;
       return { points: points!, from: same.map((issue) => issue.key) };
     }
   }

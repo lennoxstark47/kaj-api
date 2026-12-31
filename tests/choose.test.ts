@@ -170,7 +170,10 @@ describe('the points', () => {
       from: [0, 2, 4].map((index) => finished[index]!.key),
     });
     expect(choosePoints(having(8))!.points).toBe(8);
-    expect(choosePoints(having(0, 0))!.points).toBe(0);
+  });
+  it('does not suggest a legacy majority', () => {
+    expect(choosePoints(having(0, 0))).toBeNull();
+    expect(choosePoints(having(4, 4, 5))).toBeNull();
   });
   it('are left out when they differ, or nobody gave any', () => {
     expect(choosePoints(having(3, 5))).toBeNull();

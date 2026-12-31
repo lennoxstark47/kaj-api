@@ -20688,9 +20688,15 @@
                   "points": {
                     "anyOf": [
                       {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 999
+                        "type": "number",
+                        "enum": [
+                          1,
+                          2,
+                          3,
+                          5,
+                          8,
+                          13
+                        ]
                       },
                       {
                         "type": "null"
@@ -23237,9 +23243,15 @@
                   "points": {
                     "anyOf": [
                       {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 999
+                        "type": "number",
+                        "enum": [
+                          1,
+                          2,
+                          3,
+                          5,
+                          8,
+                          13
+                        ]
                       },
                       {
                         "type": "null"

@@ -398,7 +398,7 @@ describe('actions', () => {
     await change(key, { statusId: doing });
     await say();
     await runJobs(world);
-    expect((await results(id))[0]![1]).toMatch(/Before MED-1 can go to Done, set its points/);
+    expect((await results(id))[0]![1]).toMatch(/Before MED-1 can go to Done, set its story points/);
     expect((await read(key)).status.name).toBe('In progress');
     await change(key, { points: 1 });
     await say();
