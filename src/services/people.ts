@@ -1,6 +1,5 @@
-import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { config } from '../config.js';
 import {
   newPasswordRule,
   type acceptInvitationBody,
@@ -24,7 +23,9 @@ import { startSession, verifyPassword } from './auth.js';
 import type { Ctx } from './context.js';
 import { AppError, brokenUniqueRule, conflict, invalid, notFound } from './errors.js';
 import { mostFileBytes } from './files/attachments.js';
-import { canSendMail, sendMail } from './mail.js';
+import { addJob } from './jobs.js';
+import { canSendMail } from './mail.js';
+import { invitationMail, invitationUrl, lockInvitationToken } from './mail-jobs.js';
 import { can, permissionsInWorkspace, requirePermission } from './permissions.js';
 import { replaceLead, requireOtherManager } from './project-members.js';
 import { limits } from './rate-limit.js';
@@ -86,15 +87,17 @@ export async function listMembers(ctx: Ctx) {
         email: users.email,
         role: memberships.role,
         deactivatedAt: memberships.deactivatedAt,
+        placeholder: users.placeholder,
+        placeholderEmail: memberships.placeholderEmail,
       })
       .from(memberships)
       .innerJoin(users, eq(users.id, memberships.userId))
       .where(manages ? undefined : isNull(memberships.deactivatedAt))
       .orderBy(asc(sql`lower(${users.name})`), asc(users.id)),
   );
-  return rows.map(({ deactivatedAt, email, ...row }) => ({
+  return rows.map(({ deactivatedAt, email, placeholderEmail, ...row }) => ({
     ...row,
-    ...(manages || row.id === ctx.userId ? { email } : {}),
+    ...(manages || row.id === ctx.userId ? { email: placeholderEmail ?? email } : {}),
     active: deactivatedAt === null,
   }));
 }
@@ -119,6 +122,12 @@ export async function updateMember(
       .where(eq(memberships.userId, userId))
       .for('update');
     if (!before) throw notFound('This person');
+    if (before.placeholderEmail !== null) {
+      throw conflict(
+        'placeholder',
+        'This person is not in Kaj yet. Invite them, then say who they are here.',
+      );
+    }
 
     const role = changes.role ?? before.role;
     const wasActive = before.deactivatedAt === null;
@@ -158,7 +167,7 @@ export async function updateMember(
       .select({ id: users.id, name: users.name, email: users.email })
       .from(users)
       .where(eq(users.id, userId));
-    return { ...person!, role, active };
+    return { ...person!, role, active, placeholder: false };
   });
 }
 
@@ -179,6 +188,42 @@ async function leaveProjects(tx: Tx, userId: string) {
   }
 }
 
+/**
+ * Says who a placeholder is. Everything that was theirs in an imported project becomes this person's:
+ * issues, comments, time and history. It can't be undone, so only an admin does it, for one at a time.
+ */
+export async function matchPlaceholder(ctx: Ctx, id: string, person: string) {
+  requirePermission(ctx, 'people.manage');
+  await withWorkspace(ctx, async (tx) => {
+    const rows = await tx
+      .select({ id: users.id, name: users.name, placeholder: users.placeholder })
+      .from(memberships)
+      .innerJoin(users, eq(users.id, memberships.userId))
+      .where(or(eq(users.id, id), eq(users.id, person)))
+      .orderBy(asc(memberships.id))
+      .for('update', { of: memberships });
+    const placeholder = rows.find((row) => row.id === id && row.placeholder);
+    if (!placeholder) throw notFound('This placeholder');
+    if (!rows.some((row) => row.id === person && !row.placeholder)) {
+      throw invalid({ person: 'Choose someone in this workspace' });
+    }
+    await tx.execute(sql`select placeholder_replace(${id}, ${person})`);
+    await record(tx, ctx, {
+      action: 'person.matched',
+      newValue: { userId: person, name: placeholder.name },
+    });
+  }).catch((error: unknown) => {
+    const { constraint } = ((error as { cause?: unknown }).cause ?? error) as {
+      constraint?: string;
+    };
+    if (constraint !== 'timesheets_not_own') throw error;
+    throw conflict(
+      'own_timesheet',
+      'They can’t be the same person: one approved or returned a timesheet of the other.',
+    );
+  });
+}
+
 // Invitations
 
 const invitationColumns = {
@@ -187,6 +232,8 @@ const invitationColumns = {
   role: invitations.role,
   createdAt: invitations.createdAt,
   expiresAt: invitations.expiresAt,
+  emailState: invitations.emailState,
+  emailedBy: invitations.emailedBy,
 };
 
 type InvitationRow = {
@@ -195,6 +242,8 @@ type InvitationRow = {
   role: 'admin' | 'member';
   createdAt: Date;
   expiresAt: Date;
+  emailState: 'waiting' | 'sent' | 'failed' | null;
+  emailedBy: string | null;
 };
 
 const showInvitation = (row: InvitationRow) => ({
@@ -219,7 +268,7 @@ export async function listInvitations(ctx: Ctx) {
 export async function invite(ctx: Ctx, { email, role }: z.infer<typeof inviteBody>) {
   requirePermission(ctx, 'people.manage');
   const token = newToken();
-  const { row, workspaceName } = await withWorkspace(ctx, async (tx) => {
+  const row = await withWorkspace(ctx, async (tx) => {
     const [existing] = await tx
       .select({ deactivatedAt: memberships.deactivatedAt })
       .from(memberships)
@@ -233,12 +282,16 @@ export async function invite(ctx: Ctx, { email, role }: z.infer<typeof inviteBod
           )
         : conflict('already_member', 'This person is already in the workspace.');
     }
+    const willEmail = canSendMail();
     const fresh = {
       role,
       tokenHash: hashToken(token),
       invitedBy: ctx.userId,
       createdAt: new Date(),
       expiresAt: new Date(Date.now() + invitationLifetimeMs),
+      emailState: willEmail ? ('waiting' as const) : null,
+      emailedBy: null,
+      linkLocked: willEmail ? lockInvitationToken(token, ctx.workspaceId, email) : null,
     };
     const [created] = await tx
       .insert(invitations)
@@ -250,25 +303,14 @@ export async function invite(ctx: Ctx, { email, role }: z.infer<typeof inviteBod
       })
       .returning(invitationColumns);
     await record(tx, ctx, { action: 'invitation.created', newValue: { email, role } });
-    const [workspace] = await tx.select({ name: workspaces.name }).from(workspaces);
-    return { row: created!, workspaceName: workspace!.name };
+    // The admin gets the link either way, so a mail problem never holds up an invitation.
+    if (willEmail) {
+      await addJob(tx, ctx.workspaceId, invitationMail, { invitation: created!.id });
+    }
+    return created!;
   });
 
-  // After the #, so the token never reaches a server log.
-  const url = `${config().KAJ_URL}/invite#${token}`;
-  let emailed = false;
-  if (canSendMail()) {
-    // The admin gets the link either way, so a mail problem must not lose the invitation.
-    emailed = await sendMail({
-      to: email,
-      subject: `Join ${workspaceName} on Kaj`,
-      text: `You are invited to join ${workspaceName} on Kaj.\n\nAccept the invitation: ${url}\n\nThe link works once, for seven days.`,
-    }).then(
-      () => true,
-      () => false,
-    );
-  }
-  return { ...showInvitation(row), url, emailed };
+  return { ...showInvitation(row), url: invitationUrl(token) };
 }
 
 export async function withdrawInvitation(ctx: Ctx, id: string) {
@@ -341,7 +383,7 @@ export async function acceptInvitation(
     const session = await withWorkspace(where, async (tx) => {
       const [claimed] = await tx
         .update(invitations)
-        .set({ acceptedAt: new Date() })
+        .set({ acceptedAt: new Date(), linkLocked: null })
         .where(
           and(
             eq(invitations.id, found.invitation_id),

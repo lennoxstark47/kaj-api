@@ -63,6 +63,28 @@ async function newMember(world: World): Promise<Person> {
   return person;
 }
 
+/** A project file of two bytes that hasn't come yet. */
+async function newImport(world: World) {
+  const path = `${world.base}/project-imports`;
+  const { body } = await world.admin.post(path, { bytes: 2 }).expect(201);
+  return `${path}/${(body as { id: string }).id}`;
+}
+/** Someone of an imported project who isn't here. */
+export async function newPlaceholder(world: World, name = 'Priya Sen') {
+  const id = randomUUID();
+  await asOwner(
+    `insert into users (id, email, name, password_hash, placeholder)
+     values ($1::uuid, $1::text || '@placeholder.invalid', $2, '!', true)`,
+    [id, name],
+  );
+  await asOwner(
+    `insert into memberships (workspace_id, user_id, role, deactivated_at, placeholder_email)
+     values ($1, $2, 'member', now(), 'priya@example.com')`,
+    [world.workspaceId, id],
+  );
+  return id;
+}
+
 async function newIssue(world: World, fields: object = {}) {
   const { body } = await world.developer
     .post(`${world.base}/issues`, { project: 'MED', type: 'task', title: 'A task', ...fields })
@@ -224,6 +246,14 @@ export const workspaceRoutes: Record<string, RouteCase> = {
     }),
     expect: { ...everyone(404), developer: 204 },
   },
+  'GET /mail/settings': {
+    request: (w) => ({ path: `${w.base}/mail/settings` }),
+    expect: adminsOnly(200),
+  },
+  'PATCH /mail/settings': {
+    request: (w) => ({ path: `${w.base}/mail/settings`, body: { first: 'folder' } }),
+    expect: adminsOnly(200),
+  },
   'GET /ai/settings': {
     request: (w) => ({ path: `${w.base}/ai/settings` }),
     expect: adminsOnly(200),
@@ -234,6 +264,41 @@ export const workspaceRoutes: Record<string, RouteCase> = {
   },
   // Everyone in a workspace may create projects, so everyone may draft one. A draft is only for the
   // person who made it: for admins too, those of others don't exist.
+  'GET /projects/:key/export': {
+    request: (w) => ({ path: `${w.base}/projects/MED/export` }),
+    expect: { ...projectMembers(403), admin: 200 },
+  },
+  'POST /project-imports': {
+    request: (w) => ({ path: `${w.base}/project-imports`, body: { bytes: 100 } }),
+    expect: adminsOnly(201),
+  },
+  'PUT /project-imports/:id/parts/:part': {
+    request: async (w) => ({ path: `${await newImport(w)}/parts/1`, part: 'no' }),
+    expect: adminsOnly(200),
+  },
+  'GET /project-imports/:id': {
+    request: async (w) => ({ path: await newImport(w) }),
+    expect: adminsOnly(200),
+  },
+  // Nothing was sent yet.
+  'POST /project-imports/:id/import': {
+    request: async (w) => ({
+      path: `${await newImport(w)}/import`,
+      body: { name: 'Clinic', key: 'CLI' },
+    }),
+    expect: adminsOnly(409),
+  },
+  'DELETE /project-imports/:id': {
+    request: async (w) => ({ path: await newImport(w) }),
+    expect: adminsOnly(204),
+  },
+  'POST /members/:id/match': {
+    request: async (w) => ({
+      path: `${w.base}/members/${await newPlaceholder(w)}/match`,
+      body: { person: w.member.id },
+    }),
+    expect: adminsOnly(204),
+  },
   'POST /project-drafts/files': {
     request: (w) => ({ path: `${w.base}/project-drafts/files`, file: tasks }),
     expect: everyone(201),

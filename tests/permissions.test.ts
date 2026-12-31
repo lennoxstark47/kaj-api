@@ -51,6 +51,8 @@ const workspaceRequirements: Record<WorkspacePermission, { member: boolean; admi
   'people.manage': { member: false, admin: true },
   'workspace.rename': { member: false, admin: true },
   'workspace.export': { member: false, admin: true },
+  'project.export': { member: false, admin: true },
+  'project.import': { member: false, admin: true },
   'workspace.mcp': { member: false, admin: true },
   'workspace.integrations': { member: false, admin: true },
   'project.view_all': { member: false, admin: true },

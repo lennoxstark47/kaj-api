@@ -79,7 +79,7 @@ docker compose up -d
 docker compose ps -a
 ```
 
-For email, the user puts `SMTP_URL` and `MAIL_FROM` in `/root/kaj-api/deploy/.env` themselves, with an editor. The file explains the format. Then run `docker compose up -d` again.
+For email, the user puts `SMTP_URL` and `MAIL_FROM` in `/root/kaj-api/deploy/.env` themselves, with an editor, and `SMTP_BACKUP_URL` for a second mail service. The file explains the format. Then run `docker compose up -d` again. `docker compose exec -T api node dist/cli.js mail check` signs in to each service without sending anything.
 
 **Check, all of these:**
 

@@ -2,8 +2,8 @@ import type pg from 'pg';
 
 /** What the app's database user may do. It never owns a table, and history can't be rewritten. */
 const tablePrivileges: Record<string, string> = {
-  workspaces: 'select, update (mcp_enabled)',
-  users: 'select (id, created_at, email, name, theme), update (name, theme)',
+  workspaces: 'select, update (mcp_enabled, mail_service)',
+  users: 'select (id, created_at, email, name, theme, placeholder), update (name, theme)',
   memberships: 'select, insert, update',
   invitations: 'select, insert, update, delete',
   sessions: '', // only through functions
@@ -47,6 +47,9 @@ const tablePrivileges: Record<string, string> = {
   attachments:
     'select, insert, update (issue_id, type, parts_received, upload, ready_at, removed_at, removed_by)',
   project_drafts: 'select, insert, update (state, problem, draft, choices), delete',
+  project_imports:
+    'select, insert, update (parts_received, state, problem, summary, choices, project_id), delete',
+  project_import_parts: 'select, insert, delete',
   github_deliveries: '', // only through functions
   github_new_installations: '', // only through functions
 };

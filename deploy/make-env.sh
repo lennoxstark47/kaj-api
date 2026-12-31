@@ -50,6 +50,9 @@ KAJ_SECRET=$(secret)
 # SMTP_URL='smtp://USER:PASSWORD@email-smtp.REGION.amazonaws.com:587'
 # Replace special characters in the user name and password with their % codes.
 SMTP_URL=
+# A second mail service, for when the first one can't send. Workspace admins may put it first.
+# SMTP_BACKUP_URL='smtp://LOGIN:SMTP-KEY@smtp-relay.brevo.com:587?requireTLS=true'
+SMTP_BACKUP_URL=
 MAIL_FROM=
 
 # Pull requests from GitHub. All six or none. Steps: GITHUB-APP.md

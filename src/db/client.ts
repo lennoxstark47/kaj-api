@@ -42,6 +42,20 @@ export function withWorkspace<T>(
   });
 }
 
+/** The same, for reading much at once: all of it is as it was at one moment, and nothing can change. */
+export function readWorkspace<T>(
+  ctx: { workspaceId: string; userId: string | null },
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  return database().transaction(
+    async (tx) => {
+      await enterWorkspace(tx, ctx);
+      return fn(tx);
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+}
+
 /** From here on, the transaction can only see and change this workspace. */
 async function enterWorkspace(tx: Tx, ctx: { workspaceId: string; userId: string | null }) {
   await tx.execute(

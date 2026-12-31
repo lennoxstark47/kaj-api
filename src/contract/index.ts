@@ -290,6 +290,7 @@ export const resetRequestBody = z.object({ email });
 export const tokenBody = z.object({ token: linkToken });
 export const resetPasswordBody = z.object({ token: linkToken, password: newPassword });
 export const inviteBody = z.object({ email, role: workspaceRole });
+export const updateMailSettingsBody = z.object({ first: z.string().max(253) });
 /** A new person sends a name and chooses a password. Someone with an account sends their password. */
 export const acceptInvitationBody = z.object({
   token: linkToken,
@@ -356,6 +357,16 @@ export const attachmentQuery = z.object({
   /** To save it. Without this, a picture can be shown in a page. */
   download: z.literal('1').optional(),
 });
+export const exportProjectQuery = z.object({
+  /** Leaves the attached files out, for a project that is too large with them. */
+  without: z.literal('files').optional(),
+});
+export const newProjectImportBody = z.object({ bytes: z.int().min(1, 'This file is empty') });
+export const importProjectBody = createProjectBody.extend({
+  /** Who a person of the file is here. Anyone left out becomes a placeholder. */
+  people: z.record(id, id).default({}),
+});
+export const matchPlaceholderBody = z.object({ person: id });
 export const updateProjectBody = z
   .object({
     name: projectName,
@@ -772,6 +783,10 @@ export const aiSettings = z.object({
   /** Such as 2026-12. Months begin at midnight in UTC. */
   month: z.string(),
 });
+/** The services this server can send email with, the one that goes first at the top. */
+export const mailSettings = z.object({
+  services: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 /** A page on GitHub to open next. */
 export const githubAddress = z.object({ url: z.string() });
 export const github = z.object({
@@ -826,9 +841,13 @@ export const invitation = z.object({
   createdAt: when,
   expiresAt: when,
   expired: z.boolean(),
+  /** Empty when this server can't send email. Kaj tries again for some hours before it says failed. */
+  emailState: z.enum(['waiting', 'sent', 'failed']).nullable(),
+  /** The mail service that sent it, such as Amazon SES. */
+  emailedBy: z.string().nullable(),
 });
-/** The link is shown once. Only its hash is kept. */
-export const newInvitation = invitation.extend({ url: z.string(), emailed: z.boolean() });
+/** The link is shown once. */
+export const newInvitation = invitation.extend({ url: z.string() });
 export const member = z.object({
   id,
   name: z.string(),
@@ -836,6 +855,8 @@ export const member = z.object({
   email: z.string().optional(),
   role: workspaceRole,
   active: z.boolean(),
+  /** Stands for someone in an imported project who isn't here. Only shown if you can manage members. */
+  placeholder: z.boolean(),
 });
 const person = z.object({ id, name: z.string() });
 const status = z.object({ id, name: z.string(), category: statusCategory });
@@ -1334,6 +1355,49 @@ export const projectDraft = z.object({
 export const projectDraftSummary = projectDraft
   .pick({ id: true, name: true, key: true, state: true, createdAt: true, expiresAt: true })
   .extend({ issues: z.int() });
+/** A project file on its way in. Read it again until it is ready, and after importing until it is done. */
+export const projectImport = z.object({
+  id,
+  partBytes: z.int(),
+  parts: z.int(),
+  partsReceived: z.int(),
+  state: z.enum(['receiving', 'ready', 'importing', 'done', 'failed']),
+  /** Why it can't be imported, or what to change first. */
+  problem: z.string().nullable(),
+  /** What is in the file, once all of it is here. */
+  preview: z
+    .object({
+      name: z.string(),
+      key: z.string(),
+      keyTaken: z.boolean(),
+      exportedAt: when,
+      counts: z.object({
+        issues: z.int(),
+        comments: z.int(),
+        sprints: z.int(),
+        timeEntries: z.int(),
+        rules: z.int(),
+        pullRequests: z.int(),
+      }),
+      /** What comes with it, and what can't. */
+      files: z.object({ count: z.int(), bytes: z.int(), leftOut: z.int() }),
+      people: z.array(
+        z.object({
+          id,
+          name: z.string(),
+          email: z.string(),
+          /** Issues assigned to them. */
+          issues: z.int(),
+          lead: z.boolean(),
+          /** Someone here with the same address. */
+          suggested: z.object({ id, name: z.string(), placeholder: z.boolean() }).nullable(),
+        }),
+      ),
+    })
+    .nullable(),
+  /** The key of the project it became. */
+  project: z.string().nullable(),
+});
 export const createdProject = z.object({ key: z.string(), name: z.string(), issues: z.int() });
 
 const entry = z.object({ id, at: when, by: person, throughClaude: z.boolean(), rule: byRule });

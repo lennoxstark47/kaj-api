@@ -94,7 +94,7 @@ export const useStorage = (storage: Storage | null | undefined) => {
   chosen = storage === undefined ? undefined : { storage };
 };
 
-const all = async (chunks: Awaited<ReturnType<Storage['read']>>) => {
+export const readAll = async (chunks: Awaited<ReturnType<Storage['read']>>) => {
   const read: Uint8Array[] = [];
   for await (const chunk of chunks) read.push(chunk);
   return Buffer.concat(read);
@@ -109,7 +109,7 @@ export async function tryStorage(storage: Storage, cdn: Cdn | null = null) {
   const bytes = Buffer.from('Kaj can write here.');
   await storage.put(key, bytes, { type: 'text/plain', disposition: 'attachment' });
   try {
-    if (!(await all(await storage.read(key))).equals(bytes)) {
+    if (!(await readAll(await storage.read(key))).equals(bytes)) {
       throw new Error('What was read is not what was written.');
     }
     if (!cdn) return;

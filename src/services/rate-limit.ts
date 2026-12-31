@@ -81,6 +81,12 @@ export const limits = {
     60 * minute,
     'You have added 300 files in an hour. Try again later.',
   ),
+  /** Projects exported, and files of projects chosen to import, for each person. */
+  projectMoves: new RateLimit(
+    30,
+    60 * minute,
+    'You have moved projects 30 times in an hour. Try again later.',
+  ),
   projectDrafts: new RateLimit(
     10,
     60 * minute,

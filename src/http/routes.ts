@@ -15,10 +15,13 @@ import * as github from '../services/github/connect.js';
 import * as linking from '../services/github/linking.js';
 import * as issueViews from '../services/issue-views.js';
 import * as issues from '../services/issues.js';
+import * as mail from '../services/mail-settings.js';
 import * as people from '../services/people.js';
 import { mostBytes } from '../services/documents/reading.js';
 import * as drafts from '../services/project-drafts/drafts.js';
 import * as projectMembers from '../services/project-members.js';
+import { exportProject } from '../services/project-moves/export.js';
+import * as imports from '../services/project-moves/imports.js';
 import * as projects from '../services/projects.js';
 import * as reports from '../services/reports.js';
 import * as search from '../services/search.js';
@@ -216,6 +219,18 @@ export const routes: Route[] = [
     ({ params, body }, ctx) => people.updateMember(ctx, params.id, body),
   ),
   workspaceRoute(
+    'post',
+    '/members/:id/match',
+    'people.manage',
+    {
+      summary:
+        'Say who a placeholder of an imported project is. All that was theirs becomes that person’s',
+      params: idParam,
+      body: c.matchPlaceholderBody,
+    },
+    ({ params, body }, ctx) => people.matchPlaceholder(ctx, params.id, body.person),
+  ),
+  workspaceRoute(
     'get',
     '/invitations',
     'people.manage',
@@ -260,6 +275,26 @@ export const routes: Route[] = [
       response: c.aiSettings,
     },
     ({ body }, ctx) => ai.updateAiSettings(ctx, body),
+  ),
+
+  // Email
+  workspaceRoute(
+    'get',
+    '/mail/settings',
+    'workspace.integrations',
+    { summary: 'The mail services, in the order they are tried', response: c.mailSettings },
+    (_call, ctx) => mail.getMailSettings(ctx),
+  ),
+  workspaceRoute(
+    'patch',
+    '/mail/settings',
+    'workspace.integrations',
+    {
+      summary: 'Choose the mail service that goes first',
+      body: c.updateMailSettingsBody,
+      response: c.mailSettings,
+    },
+    ({ body }, ctx) => mail.updateMailSettings(ctx, body),
   ),
 
   // GitHub
@@ -352,6 +387,71 @@ export const routes: Route[] = [
       status: 201,
     },
     ({ body }, ctx) => projects.createProject(ctx, body),
+  ),
+  // Projects from another workspace. The file comes in parts, as with files on issues.
+  workspaceRoute(
+    'get',
+    '/projects/:key/export',
+    'project.export',
+    {
+      summary: 'Everything in a project as one file, to import it into another workspace',
+      params: keyParam,
+      query: c.exportProjectQuery,
+      download: true,
+    },
+    ({ params, query }, ctx) => exportProject(ctx, params.key, query.without !== 'files'),
+  ),
+  workspaceRoute(
+    'post',
+    '/project-imports',
+    'project.import',
+    {
+      summary: 'Begin to send a project file. It replaces the one you sent before',
+      body: c.newProjectImportBody,
+      response: c.projectImport,
+      status: 201,
+    },
+    ({ body }, ctx) => imports.startImport(ctx, body.bytes),
+  ),
+  workspaceRoute(
+    'put',
+    '/project-imports/:id/parts/:part',
+    'project.import',
+    {
+      summary: 'Send one part of a project file. The answer to the last part has the preview',
+      params: partParams,
+      body: c.attachmentPart,
+      upload: partBytes,
+      part: true,
+      response: c.projectImport,
+    },
+    ({ params, body }, ctx) => imports.receiveImportPart(ctx, params.id, params.part, body.bytes),
+  ),
+  workspaceRoute(
+    'get',
+    '/project-imports/:id',
+    'project.import',
+    { summary: 'Read how an import is going', params: idParam, response: c.projectImport },
+    ({ params }, ctx) => imports.getImport(ctx, params.id),
+  ),
+  workspaceRoute(
+    'post',
+    '/project-imports/:id/import',
+    'project.import',
+    {
+      summary: 'Import the project, all of it or nothing. Read it again until it is done',
+      params: idParam,
+      body: c.importProjectBody,
+      response: c.projectImport,
+    },
+    ({ params, body }, ctx) => imports.importProject(ctx, params.id, body),
+  ),
+  workspaceRoute(
+    'delete',
+    '/project-imports/:id',
+    'project.import',
+    { summary: 'Forget a project file', params: idParam },
+    ({ params }, ctx) => imports.discardImport(ctx, params.id),
   ),
   // Projects from documents. Each draft is only for the person who made it.
   workspaceRoute(

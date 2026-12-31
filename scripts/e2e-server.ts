@@ -26,7 +26,10 @@ Object.assign(process.env, {
   PORT: process.env.PORT ?? '47100',
   DATABASE_URL: db.app,
   MAIL_OUTBOX_DIR: process.env.MAIL_OUTBOX_DIR ?? join(tmpdir(), 'kaj-e2e-mail'),
-  SMTP_URL: '',
+  // Never contacted: MAIL_OUTBOX_DIR wins. They are here to be chosen from.
+  SMTP_URL: 'smtp://email-smtp.ap-south-1.amazonaws.com:587',
+  SMTP_BACKUP_URL: 'smtp://smtp-relay.brevo.com:587',
+  MAIL_FROM: 'Kaj <kaj@example.com>',
   LOG_LEVEL: 'warn',
   S3_BUCKET: '',
   ATTACHMENTS_DIR: join(dir, 'files'),
@@ -40,8 +43,8 @@ const { createWorkspace } = await import('../src/services/workspace-admin.js');
 connect(db.app);
 await seed(db.owner, 'sample password');
 // Empty customers: two for the test that both can create a project called MED, one to connect GitHub,
-// one to turn AI on and off, and one to draft projects with AI.
-for (const name of ['North', 'South', 'West', 'Lake', 'Hill']) {
+// one to turn AI on and off, one to draft projects with AI, and one to import a project into.
+for (const name of ['North', 'South', 'West', 'Lake', 'Hill', 'Vale']) {
   const slug = name.toLowerCase();
   const admin = {
     email: `${slug}@example.com`,
