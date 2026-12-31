@@ -366,7 +366,7 @@ export async function exportReport(ctx: Ctx, key: string, filter: ReportFilter) 
         'Type',
         'Status',
         'Assignee',
-        'Points',
+        'Story points',
         'Hours logged',
         'Hours estimated',
         'Hours over',

@@ -254,8 +254,11 @@ export async function createIssue(ctx: Ctx, input: z.infer<typeof createIssueBod
   });
 }
 
+// A project draft can carry a size written in the document, including older values.
+type IssueToInsert = Omit<NewIssue, 'points'> & { points?: number | null | undefined };
+
 /** The project must be locked. Returns the new issue's id. Its subtasks are created with it. */
-export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: NewIssue) {
+export async function createIn(tx: Tx, ctx: Ctx, project: FoundProject, input: IssueToInsert) {
   requirePermission(ctx, 'issue.write', project);
   requireOpenProject(project);
   const status = input.statusId

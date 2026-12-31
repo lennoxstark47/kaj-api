@@ -1,3 +1,4 @@
+import { claudeOf, send } from './helpers/claude.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as activityService from '../src/services/activity.js';
 import { asOwner, createWorld, type Person, type World } from './helpers/world.js';
@@ -593,5 +594,95 @@ describe('comments', () => {
     expect((await page(2)).entries.map((e: { body: string }) => e.body)).toEqual(['3', '2']);
     expect((await page(2)).more).toBe(true);
     expect((await page(4)).more).toBe(false);
+  });
+});
+
+describe('story points', () => {
+  const choices = [1, 2, 3, 5, 8, 13];
+  const message = 'Choose 1, 2, 3, 5, 8 or 13';
+
+  it('publishes the choices on both tools', async () => {
+    const { token } = await claudeOf(world.developer, world);
+    const { body } = await send(token, 'tools/list');
+    const fields = (name: string) =>
+      body.result.tools.find((t: { name: string }) => t.name === name).inputSchema.properties;
+    for (const field of [
+      fields('create_issues').issues.items.properties.points,
+      fields('update_issues').changes.properties.points,
+    ]) {
+      expect(field.anyOf).toContainEqual(expect.objectContaining({ enum: choices }));
+      expect(field.anyOf).toContainEqual({ type: 'null' });
+    }
+  });
+
+  it('accepts each choice and none on creation and change', async () => {
+    const claude = await claudeOf(world.developer, world);
+    const issue = await create({ points: 13 });
+    const other = await create({ points: 13 });
+    for (const points of [...choices, null]) {
+      expect((await create({ points })).points).toBe(points);
+      expect((await update(issue, { points })).body.points).toBe(points);
+      const made = await claude.ok('create_issues', {
+        project: 'MED',
+        issues: [{ title: 'From Claude', points }],
+      });
+      expect(made.issues[0].points).toBe(points);
+      expect(
+        (await claude.ok('update_issues', { keys: [other.key], changes: { points } })).issues[0]
+          .points,
+      ).toBe(points);
+    }
+  });
+
+  it('rejects invalid writes before creating or changing anything', async () => {
+    const own = await createWorld();
+    const claude = await claudeOf(own.developer, own);
+    const issue = await create({ points: 3 }, own);
+    for (const points of [0, 4, 21, 2.5, '3']) {
+      const post = await own.developer
+        .post(own.base + '/issues', { project: 'MED', type: 'task', title: 'Invalid', points })
+        .expect(400);
+      const patch = await own.developer
+        .patch(at(issue.key, own), { version: issue.version, points })
+        .expect(400);
+      for (const response of [post, patch])
+        expect(response.body.error).toMatchObject({
+          message,
+          details: { fields: { points: message } },
+        });
+      expect(
+        (
+          await claude.use('create_issues', {
+            project: 'MED',
+            issues: [{ title: 'First' }, { title: 'Invalid', points }],
+          })
+        ).error,
+      ).toContain(message);
+      expect(
+        (await claude.use('update_issues', { keys: [issue.key], changes: { points } })).error,
+      ).toContain(message);
+      expect(await read(issue.key, own)).toMatchObject({ points: 3, version: issue.version });
+      expect(
+        await asOwner('select number from issues where project_id = $1', [own.projectId]),
+      ).toHaveLength(1);
+    }
+  });
+
+  it('preserves a legacy value until replaced', async () => {
+    const issue = await create();
+    await asOwner('update issues set points = 4 where project_id = $1 and number = $2', [
+      world.projectId,
+      issue.key.split('-')[1],
+    ]);
+    expect((await read(issue.key)).points).toBe(4);
+    const claude = await claudeOf(world.developer, world);
+    expect((await claude.ok('get_issue', { key: issue.key })).points).toBe(4);
+    expect((await update(issue, { title: 'Renamed' })).body).toMatchObject({
+      title: 'Renamed',
+      points: 4,
+    });
+    expect((await update(issue, { points: 5 })).body.points).toBe(5);
+    expect((await update(issue, { points: 4 })).body.error.details.fields.points).toBe(message);
+    expect((await read(issue.key)).points).toBe(5);
   });
 });

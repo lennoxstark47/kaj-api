@@ -44,17 +44,14 @@ const longText = (max: number) =>
     .max(max, `Use ${max.toLocaleString('en')} characters or fewer`)
     .refine(storable, 'Remove the hidden character');
 const issueKey = z.string().trim().toUpperCase().max(30);
+export const storyPoints = [1, 2, 3, 5, 8, 13] as const;
 const issueFields = z.object({
   type: issueType,
   title: issueTitle,
   description: longText(50_000),
   statusId: id,
   priority,
-  points: z
-    .int('Enter a whole number')
-    .min(0, 'Enter 0 or more')
-    .max(999, 'Enter 999 or less')
-    .nullable(),
+  points: z.literal(storyPoints, 'Choose 1, 2, 3, 5, 8 or 13').nullable(),
   /** Hours of work expected, in minutes. Never converted into points. */
   estimateMinutes: z
     .int('Enter a time, such as 6h or 1h 30m')

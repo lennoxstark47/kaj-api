@@ -838,6 +838,15 @@ describe('creating the project', () => {
     expect((await issuesOf(world, 'TWO')).every(({ sprint }) => sprint === null)).toBe(true);
   });
 
+  it('keeps story points written in the document', async () => {
+    const world = await createWorld();
+    const { id } = await draftFrom(world, { 'Tasks.md': backlog.replace('(5)', '(4)') });
+    await create(world, id).expect(201);
+    expect(await issuesOf(world, 'CLN')).toContainEqual(
+      expect.objectContaining({ title: 'Patients book a visit', points: 4 }),
+    );
+  });
+
   it('creates nothing when one part is refused', async () => {
     const world = await createWorld();
     const { id } = await draftFrom(world, { 'Tasks.md': backlog });

@@ -167,6 +167,9 @@ beforeAll(async () => {
     points: 5,
     dueOn: '2027-01-10',
   });
+  await asOwner('update issues set points = 4 where project_id = $1 and number = 2', [
+    world.projectId,
+  ]);
   await issue({ type: 'subtask', title: 'Write it', parent: story.key });
   await manager
     .post(`${base}/sprints/${sprint.id}/start`, { startsOn: '2026-12-28', endsOn: '2027-01-08' })
@@ -343,7 +346,7 @@ describe('moving a project', () => {
       title: 'Refunds',
       assignee: { name: 'Developer' },
       reporter: { name: 'Developer' },
-      points: 5,
+      points: 4,
       parent: { key: 'MOV-1' },
       sprint: { name: 'Sprint 1' },
     });

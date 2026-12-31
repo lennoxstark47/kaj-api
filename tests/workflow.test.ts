@@ -215,7 +215,7 @@ describe('who may make a move', () => {
 describe('what must be filled in', () => {
   const table = [
     { field: 'assignee', says: 'an assignee', fill: () => ({ assigneeId: world.developer.id }) },
-    { field: 'points', says: 'its points', fill: () => ({ points: 3 }) },
+    { field: 'points', says: 'its story points', fill: () => ({ points: 3 }) },
     { field: 'estimate', says: 'a time estimate', fill: () => ({ estimateMinutes: 90 }) },
     { field: 'due', says: 'a due date', fill: () => ({ dueOn: '2099-01-01' }) },
     { field: 'description', says: 'a description', fill: () => ({ description: 'Why' }) },
@@ -252,7 +252,7 @@ describe('what must be filled in', () => {
     const issue = await made();
     const response = await change(issue.key, { statusId: status['In progress'] });
     expect(response.body.error.message).toBe(
-      `Before ${issue.key} can go to In progress, set its points, a due date and a description.`,
+      `Before ${issue.key} can go to In progress, set its story points, a due date and a description.`,
     );
     expect(response.body.error.details.missing).toEqual(['points', 'due', 'description']);
   });
@@ -314,7 +314,7 @@ describe('subtasks that must be finished', () => {
     const one = await made({ type: 'subtask', title: 'One', parent: parent.key });
     const response = await change(parent.key, { statusId: status.Done });
     expect(response.body.error.message).toBe(
-      `Before ${parent.key} can go to Done, set its points and finish 1 subtask (${one.key}).`,
+      `Before ${parent.key} can go to Done, set its story points and finish 1 subtask (${one.key}).`,
     );
   });
 });
@@ -1253,8 +1253,8 @@ describe('what the screens are told', () => {
     expect(by[status['In progress']!]).toMatchObject({ allowed: true, reason: null, why: null });
     expect(by[status.Done!]).toMatchObject({ allowed: false, why: 'not_you' });
     expect(by[status['In review']!]).toMatchObject({ allowed: false, why: 'not_ready' });
-    expect(by[status['In review']!]!.reason).toContain('set its points');
-    expect(by[status['In review']!]!.short).toBe('Needs its points');
+    expect(by[status['In review']!]!.reason).toContain('set its story points');
+    expect(by[status['In review']!]!.short).toBe('Needs its story points');
     expect(by[status.Done!]!.short).toBe('Project managers only');
     expect(by[status['In progress']!]!.short).toBe(null);
     // The status it is already in isn't offered.
@@ -1400,8 +1400,8 @@ describe('what Claude is told', () => {
       changes: { status: 'Done' },
     });
     expect(answer.error).toBe(
-      `Before ${issue.key} can go to Done, set its points.\n` +
-        "Ask the person for its points. Don't choose it yourself.",
+      `Before ${issue.key} can go to Done, set its story points.\n` +
+        "Ask the person for its story points. Don't choose it yourself.",
     );
     // Nothing was changed, and the points are still empty.
     const read = await claude.ok('get_issue', { key: issue.key });
@@ -1423,8 +1423,8 @@ describe('what Claude is told', () => {
       changes: { status: 'Done' },
     });
     expect(answer.error).toBe(
-      `Before ${parent.key} can go to Done, set its points and a due date and finish 1 subtask (${child.key}).\n` +
-        "Ask the person for its points and a due date. Don't choose them yourself.",
+      `Before ${parent.key} can go to Done, set its story points and a due date and finish 1 subtask (${child.key}).\n` +
+        "Ask the person for its story points and a due date. Don't choose them yourself.",
     );
   });
 

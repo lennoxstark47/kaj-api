@@ -174,7 +174,9 @@ const fields = {
   ),
   status: name.describe('A status name in the project, such as "In review"'),
   priority: c.priority,
-  points: points.describe('Story points'),
+  points: points.describe(
+    'Story points: 1, 2, 3, 5, 8 or 13, or null for none. At 13, suggest breaking the issue down, unless it is an epic.',
+  ),
   estimate_minutes: estimateMinutes.describe(
     'Hours of work expected, in minutes. 90 is an hour and a half. Only what the person said: never work it out from points',
   ),

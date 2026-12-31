@@ -16,7 +16,7 @@ type Names = { choices: Choices; rules: Map<string, string>; issueKey: string };
 const fields: Record<string, string> = {
   assignee: 'Assignee',
   priority: 'Priority',
-  points: 'Points',
+  points: 'Story points',
   estimate: 'Time estimate',
   due: 'Due date',
   labels: 'Labels',

@@ -42,7 +42,7 @@ export type Field = 'assignee' | 'points' | 'estimate' | 'due' | 'description';
 
 export const fieldNames: Record<Field, string> = {
   assignee: 'an assignee',
-  points: 'its points',
+  points: 'its story points',
   estimate: 'a time estimate',
   due: 'a due date',
   description: 'a description',

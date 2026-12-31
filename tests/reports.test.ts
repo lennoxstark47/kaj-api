@@ -9,8 +9,8 @@ import { asOwner, createWorld, type Person, type World } from './helpers/world.j
  *   MED-3   Developer    3     In progress    4 h      6 h   (4 of its own, 2 on its subtask)
  *   MED-4   Manager      8     To do         16 h      0 h
  *   MED-5   nobody       1     In review      none     1.5 h (Manager, today)   added on the 18th
- *   MED-6   Manager      4     archived       8 h      5 h   left out
- *   MED-8   Developer    7     not in the sprint       2 h   left out
+ *   MED-6   Manager      2     archived       8 h      5 h   left out
+ *   MED-8   Developer   13     not in the sprint       2 h   left out
  *   MED-7 is a subtask of MED-3, and MED-1 is the epic of MED-2 and MED-3.
  *
  *   Points: 17 in all, 5 done, 12 left. 16 planned on the first day.
@@ -90,9 +90,9 @@ beforeAll(async () => {
   });
   await make({ sprintId, assigneeId: manager.id, points: 8, estimateMinutes: h(16) });
   await make({ sprintId, points: 1, statusId: status('In review') });
-  await make({ sprintId, assigneeId: manager.id, points: 4, estimateMinutes: h(8) });
+  await make({ sprintId, assigneeId: manager.id, points: 2, estimateMinutes: h(8) });
   await make({ type: 'subtask', parent: 'MED-3' });
-  await make({ assigneeId: developer.id, points: 7 });
+  await make({ assigneeId: developer.id, points: 13 });
   const log = async (person: Person, issue: number, hours: number, workedOn = '2026-12-15') =>
     person.post(`${base}/issues/MED-${issue}/time`, { minutes: h(hours), workedOn }).expect(201);
   await log(developer, 2, 6);

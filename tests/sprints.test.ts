@@ -193,14 +193,14 @@ describe('completing a sprint', () => {
 describe('what is in a sprint', () => {
   it('leaves out the points of subtasks and epics', async () => {
     const sprint = await running();
-    const epic = await create({ type: 'epic', points: 100 });
+    const epic = await create({ type: 'epic', points: 13 });
     const story = await create({
       type: 'story',
       parent: epic.key,
       sprintId: sprint.id,
       points: 5,
     });
-    await create({ type: 'subtask', parent: story.key, points: 50, statusId: statuses.Done });
+    await create({ type: 'subtask', parent: story.key, points: 8, statusId: statuses.Done });
     await create({ sprintId: sprint.id, points: 2, statusId: statuses.Done });
     const { body } = await world.viewer.get(`${world.base}/projects/MED/sprints`);
     expect(body[0]).toMatchObject({ issues: 2, points: { total: 7, done: 2 } });
@@ -284,7 +284,7 @@ describe('the daily figures', () => {
     // Day 1: 5 + 3 planned.
     const a = await create({ sprintId: sprint.id, points: 5 });
     const b = await create({ sprintId: sprint.id, points: 3 });
-    await create({ points: 99 });
+    await create({ points: 13 });
     await nextDay();
     // Day 2: a is done, and c joins with 2.
     await change(a.key, { statusId: statuses.Done });
@@ -321,10 +321,10 @@ describe('the daily figures', () => {
 
   it('fill the days when nothing changed, before a change writes today', async () => {
     const sprint = await running();
-    const issue = await create({ sprintId: sprint.id, points: 4 });
+    const issue = await create({ sprintId: sprint.id, points: 3 });
     await asOwner(`update sprint_days set day = day - 3 where sprint_id = $1`, [sprint.id]);
-    await change(issue.key, { points: 6 });
-    expect((await days(sprint.id)).map((row) => row.total)).toEqual([4, 4, 4, 6]);
+    await change(issue.key, { points: 5 });
+    expect((await days(sprint.id)).map((row) => row.total)).toEqual([3, 3, 3, 5]);
     await Promise.all([fillAllDays(), fillAllDays()]);
     expect(await days(sprint.id)).toHaveLength(4);
   });
